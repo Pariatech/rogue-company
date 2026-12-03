@@ -37,6 +37,22 @@
       (run-ticks b 1000)
       (is (< (- (sb-ext:get-bytes-consed) before) 65536)))))
 
+(test soldiers-read-their-loadout
+  "Chaque soldat a l'indice de sa dotation ; ses stats y sont celles de son
+régiment, dont chaque dotation n'est rangée qu'une fois."
+  (let* ((b (rogue-company::make-demo-battle :seed 7))
+         (soldiers (rogue-company::battle-soldiers b))
+         (loadouts (rogue-company::battle-loadouts b)))
+    (is (<= (length loadouts) (length (rogue-company::battle-regiments b))))
+    (is (loop for regiment across (rogue-company::battle-regiments b)
+              always (loop for i from (rogue-company::regiment-start regiment)
+                             below (rogue-company::regiment-end regiment)
+                           always (eq (rogue-company::soldier-stats
+                                       loadouts (rogue-company::soldiers-loadout soldiers) i)
+                                      (rogue-company::regiment-stats regiment)))))
+    (is (eql (rogue-company::loadout-index b (aref loadouts 0)) 0))
+    (is (= (length loadouts) (length (remove-duplicates loadouts))))))
+
 ;;; Bataille de démonstration : deux régiments dispersés qui rejoignent leur formation.
 
 (defun demo (&rest args &key (scatter 12) &allow-other-keys)

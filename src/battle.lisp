@@ -20,6 +20,9 @@ pour reproduire une bataille.")
    (regiments :initform (make-array 0 :adjustable t :fill-pointer t) :reader battle-regiments)
    (soldiers :initform (make-soldiers) :reader battle-soldiers
              :documentation "Tableaux typés des soldats de tous les régiments.")
+   (loadouts :initform (make-array 0 :adjustable t :fill-pointer t) :reader battle-loadouts
+             :documentation "Stats des dotations de la bataille, chacune une fois (REGIMENT-STATS) :
+SOLDIERS-LOADOUT donne l'indice de celle de chaque soldat.")
    (terrain :initarg :terrain :initform nil :accessor battle-terrain
             :documentation "Carte d'élévation (terrain.lisp), ou NIL : terrain plat.")
    (grid :initarg :grid :reader battle-grid
@@ -56,6 +59,19 @@ en tête de chaque tick.")))
 (defun make-battle (&key (seed *battle-seed*) (size *battlefield-size*))
   (make-instance 'battle :seed seed :rng (make-rng seed)
                          :grid (make-spatial-grid :size size)))
+
+(defun loadout-index (battle stats)
+  "Indice de STATS dans BATTLE-LOADOUTS, ajoutées si elles n'y sont pas encore."
+  (let ((loadouts (battle-loadouts battle)))
+    (or (position stats loadouts)
+        (vector-push-extend stats loadouts))))
+
+(declaim (inline soldier-stats))
+(defun soldier-stats (loadouts soldier-loadouts i)
+  "Stats de la dotation du soldat I : LOADOUTS est BATTLE-LOADOUTS,
+SOLDIER-LOADOUTS le tableau SOLDIERS-LOADOUT."
+  (declare (type vector loadouts) (type fixnum-array soldier-loadouts) (type fixnum i))
+  (the regiment-stats (aref loadouts (aref soldier-loadouts i))))
 
 (defun default-stance (stats)
   "Posture par défaut d'un régiment aux STATS : la cavalerie (une monture)
@@ -97,7 +113,8 @@ Renvoie le régiment."
                                   :drill drill :stance stance
                                   :start start :capacity count :alive count))
          (rng (battle-rng battle))
-         (scatter (float scatter 1f0)))
+         (scatter (float scatter 1f0))
+         (loadout (loadout-index battle stats)))
     (vector-push-extend regiment regiments)
     (ensure-grid-capacity (battle-grid battle) (soldiers-capacity soldiers))
     (setf (battle-max-radius battle) (max (battle-max-radius battle) (stats-radius stats)))
@@ -107,6 +124,7 @@ Renvoie le régiment."
     (update-regiment-slots regiment soldiers)
     (loop for i from start below (+ start count)
           do (setf (aref (soldiers-regiment soldiers) i) (regiment-index regiment)
+                   (aref (soldiers-loadout soldiers) i) loadout
                    (aref (soldiers-hp soldiers) i) (stats-hp stats)
                    (aref (soldiers-radius soldiers) i) (stats-radius stats)
                    (aref (soldiers-mass soldiers) i) (stats-mass stats)
@@ -190,6 +208,11 @@ et s'ajoutent ici au fil des étapes :
   (dotimes (i ticks battle)
     (battle-tick battle)))
 
+(defparameter *digest-skipped-arrays* '(loadout)
+  "Tableaux de soldats hors de l'empreinte : fixés par la recette, ils ne
+changent pas pendant la bataille, et les replays enregistrés avant eux restent
+valides.")
+
 (defun battle-digest (battle)
   "Empreinte MD5 en hexadécimal de l'état de BATTLE : deux batailles de même
 graine ont la même empreinte après le même nombre de ticks. Alloue : à réserver
@@ -206,7 +229,8 @@ aux tests et au diagnostic."
         (let ((array (slot-value soldiers slot)))
           (dotimes (i (soldiers-count soldiers))
             (add-u64 (ldb (byte 32 0) (sb-kernel:single-float-bits (aref array i)))))))
-      (dolist (slot *soldier-fixnum-arrays*)
+      (dolist (slot (remove-if (lambda (slot) (member slot *digest-skipped-arrays*))
+                                    *soldier-fixnum-arrays*))
         (let ((array (slot-value soldiers slot)))
           (dotimes (i (soldiers-count soldiers))
             (add-u64 (ldb (byte 64 0) (aref array i)))))))

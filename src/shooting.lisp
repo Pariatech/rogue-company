@@ -397,6 +397,9 @@ STRIKE, appliqués ensuite par APPLY-DAMAGE."
          (strike-ticks (soldiers-strike-tick soldiers))
          (damages (soldiers-damage soldiers))
          (last-attackers (soldiers-last-attacker soldiers))
+         ;; Stats de chaque soldat : celles de sa dotation (battle.lisp).
+         (loadouts (battle-loadouts battle))
+         (soldier-loadouts (soldiers-loadout soldiers))
          (firing-ranks *firing-ranks*)
          (falloff *range-falloff*)
          (jitter *reload-jitter*)
@@ -404,7 +407,8 @@ STRIKE, appliqués ensuite par APPLY-DAMAGE."
          (max-chance *max-hit-chance*)
          (stun-rate (* (the single-float *stun-seconds-per-damage*)
                        #.(float +ticks-per-second+ 1f0))))
-    (declare (type vector regiments)
+    (declare (type vector regiments loadouts)
+             (type fixnum-array soldier-loadouts)
              (type fixnum tick firing-ranks)
              (type float-array xs ys prev-xs prev-ys damages)
              (type single-float still2)
@@ -416,12 +420,9 @@ STRIKE, appliqués ensuite par APPLY-DAMAGE."
                         (not (regiment-routed-p regiment))
                         ;; En mêlée, les tireurs se battent à l'épée.
                         (not (regiment-in-melee-p regiment)))
-               (let* ((stats (regiment-stats regiment))
-                      (attack (stats-primary stats))
-                      (range (attack-reach attack))
-                      (reload (attack-cooldown attack))
-                      (skill (+ (the single-float (stats-marksmanship stats))
-                                (the single-float (attack-accuracy attack))))
+               ;; Portée du régiment, pour choisir sa cible ; chaque tireur tire
+               ;; ensuite avec les stats de sa dotation.
+               (let* ((range (attack-reach (stats-primary (regiment-stats regiment))))
                       (start (regiment-start regiment))
                       (bearer (regiment-bearer regiment))
                       (index (regiment-index regiment))
@@ -482,8 +483,8 @@ STRIKE, appliqués ensuite par APPLY-DAMAGE."
                       ;; Soldats exposés de l'ennemi : ses deux premiers rangs, en
                       ;; tête de sa plage.
                       (enemy-exposed (if enemy (rank-count enemy soldiers 0 2) 0)))
-                 (declare (type single-float range skill)
-                          (type fixnum reload start bearer index volley-rank volley-depth rank-size
+                 (declare (type single-float range)
+                          (type fixnum start bearer index volley-rank volley-depth rank-size
                                 low high shots enemy-exposed))
                  (loop for i of-type fixnum from start below (regiment-end regiment)
                        do (when (= 0 (aref weapons i))
@@ -518,14 +519,20 @@ STRIKE, appliqués ensuite par APPLY-DAMAGE."
                                       until (<= distance range))
                                 ;; Hors de portée : il garde sa charge.
                                 (when (<= distance range)
-                                  (let* ((defender (regiment-stats enemy))
+                                  (let* ((shooter (soldier-stats loadouts soldier-loadouts i))
+                                         (attack (stats-primary shooter))
+                                         (reload (attack-cooldown attack))
+                                         (defender (soldier-stats loadouts soldier-loadouts j))
                                          (chance (max min-chance
                                                       (min max-chance
-                                                           (- skill
+                                                           (- (+ (the single-float
+                                                                      (stats-marksmanship shooter))
+                                                                 (the single-float
+                                                                      (attack-accuracy attack)))
                                                               (* falloff (/ distance range))
                                                               (the single-float
                                                                    (stats-cover defender)))))))
-                                    (declare (type single-float chance))
+                                    (declare (type single-float chance) (type fixnum reload))
                                     (setf (aref reloads i)
                                           (+ reload (rng-below rng (max 1 (round (* jitter reload)))))
                                           (aref strike-ticks i) tick

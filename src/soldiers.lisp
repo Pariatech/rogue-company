@@ -19,8 +19,8 @@
   "Slots de SOLDIERS qui sont des tableaux de single-float.")
 
 (defparameter *soldier-fixnum-arrays*
-  '(regiment side walking target weapon switch-timer cooldown calm last-attacker strike-tick
-    attackers stun reload march rank file)
+  '(regiment loadout side walking target weapon switch-timer cooldown calm last-attacker
+    strike-tick attackers stun reload march rank file)
   "Slots de SOLDIERS qui sont des tableaux de fixnums.")
 
 (defparameter *walk-start-distance* 2f0
@@ -49,7 +49,7 @@ retourner. L'écart entre les deux seuils évite qu'il alterne à la limite.")
    (slot-y :initform (make-float-array 0) :reader soldiers-slot-y :type float-array)
    (hp :initform (make-float-array 0) :reader soldiers-hp :type float-array)
    (radius :initform (make-float-array 0) :reader soldiers-radius :type float-array
-           :documentation "Rayon de collision, copié des stats du régiment.")
+           :documentation "Rayon de collision, copié des stats de sa dotation.")
    (mass :initform (make-float-array 0) :reader soldiers-mass :type float-array
          :documentation "Masse, copiée des stats : partage la séparation entre deux soldats.")
    (push-x :initform (make-float-array 0) :reader soldiers-push-x :type float-array
@@ -57,6 +57,10 @@ retourner. L'écart entre les deux seuils évite qu'il alterne à la limite.")
    (push-y :initform (make-float-array 0) :reader soldiers-push-y :type float-array)
    (regiment :initform (make-array 0 :element-type 'fixnum) :reader soldiers-regiment
              :type fixnum-array :documentation "Indice du régiment dans la bataille.")
+   (loadout :initform (make-array 0 :element-type 'fixnum) :reader soldiers-loadout
+            :type fixnum-array
+            :documentation "Indice de sa dotation dans BATTLE-LOADOUTS (battle.lisp) : ses
+stats viennent de là (SOLDIER-STATS), pas de son régiment.")
    (walking :initform (make-array 0 :element-type 'fixnum) :reader soldiers-walking
             :type fixnum-array
             :documentation "1 si le soldat marche face à sa destination, 0 s'il fait face au front.")

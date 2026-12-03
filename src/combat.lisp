@@ -633,11 +633,15 @@ indices, avec le générateur de la bataille : la bataille se rejoue."
          (tick (battle-tick-count battle))
          (wounds (battle-wounds battle))
          (soldier-regiments (soldiers-regiment soldiers))
+         ;; Stats de chaque soldat : celles de sa dotation (battle.lisp).
+         (loadouts (battle-loadouts battle))
+         (soldier-loadouts (soldiers-loadout soldiers))
          (xs (soldiers-x soldiers)) (ys (soldiers-y soldiers))
          (min-chance *min-hit-chance*)
          (max-chance *max-hit-chance*))
     (declare (type fixnum-array targets weapons switch-timers cooldowns last-attackers
-                   strike-ticks soldier-regiments stuns)
+                   strike-ticks soldier-regiments stuns soldier-loadouts)
+             (type vector loadouts)
              (type float-array xs ys)
              (type fixnum tick)
              (type single-float stun-rate)
@@ -645,9 +649,7 @@ indices, avec le générateur de la bataille : la bataille se rejoue."
              (type vector regiments)
              (type single-float min-chance max-chance))
     (loop for regiment across regiments
-          do (let* ((stats (regiment-stats regiment))
-                    (skill (stats-melee-skill stats))
-                    (index (regiment-index regiment))
+          do (let* ((index (regiment-index regiment))
                     (bearer (regiment-bearer regiment))
                     ;; Élan de la charge, les premières secondes du contact (charge.lisp).
                     (charge (if (charge-bonus-active-p regiment tick)
@@ -655,13 +657,14 @@ indices, avec le générateur de la bataille : la bataille se rejoue."
                                 0f0))
                     ;; Des piques retournent contre l'assaillant l'élan de sa charge.
                     (pikes (pike-wall-p regiment)))
-               (declare (type single-float skill charge) (type fixnum index bearer))
+               (declare (type single-float charge) (type fixnum index bearer))
                (loop for i of-type fixnum from (regiment-start regiment) below (regiment-end regiment)
                      do (let ((target (aref targets i)))
                           ;; Le porteur d'étendard ne frappe pas.
                           (when (and (>= target 0) (/= i bearer) (zerop (aref switch-timers i))
                                      (plusp (aref hps target)))
-                            (let* ((attack (if (zerop (aref weapons i))
+                            (let* ((stats (soldier-stats loadouts soldier-loadouts i))
+                                   (attack (if (zerop (aref weapons i))
                                                (stats-primary stats)
                                                (stats-secondary stats)))
                                    (cooldown (attack-cooldown attack)))
@@ -676,7 +679,7 @@ indices, avec le générateur de la bataille : la bataille se rejoue."
                                  (setf (aref cooldowns i) cooldown
                                        (aref strike-ticks i) tick)
                                  (let* ((defending (aref regiments (aref soldier-regiments target)))
-                                        (defender (regiment-stats defending))
+                                        (defender (soldier-stats loadouts soldier-loadouts target))
                                         ;; De flanc ou de dos, la défense tombe (flanks.lisp).
                                         (facing (formation-facing (regiment-formation defending)))
                                         ;; Un carré de piques n'a pas de flanc.
@@ -687,8 +690,9 @@ indices, avec le générateur de la bataille : la bataille se rejoue."
                                                                    (- (aref ys i) (aref ys target)))))
                                         (chance (max min-chance
                                                      (min max-chance
-                                                          (- (+ skill (the single-float
-                                                                           (attack-accuracy attack)))
+                                                          (- (+ (the single-float (stats-melee-skill stats))
+                                                                (the single-float
+                                                                     (attack-accuracy attack)))
                                                              (* (sector-defense sector)
                                                                 (the single-float
                                                                      (stats-defense defender))

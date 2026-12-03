@@ -380,6 +380,8 @@ rester celle d'un banc d'essai sans fenêtre."
          (crouch-height (the single-float *crouch-height*))
          (soldier-weapons (soldiers-weapon soldiers))
          (switch-timers (soldiers-switch-timer soldiers))
+         (loadouts (battle-loadouts battle))
+         (soldier-loadouts (soldiers-loadout soldiers))
          (tick (battle-tick-count battle))
          (zoom (camera-zoom camera))
          (scale (the single-float (camera-sprite-scale camera)))
@@ -475,7 +477,8 @@ rester celle d'un banc d'essai sans fenêtre."
                    regiment-weapons regiment-shields regiment-mounts
                    regiment-square-depths regiment-square-files soldier-files
                    regiment-guards regiment-crouch regiment-stoop regiment-aim-ranks soldier-weapons
-                   switch-timers)
+                   switch-timers soldier-loadouts)
+             (type vector loadouts)
              (type single-float crouch-height horse-anchor horse-seat horse-hip-forward
                    horse-hip-side horse-hip-height horse-knee-height horse-stride horse-lift
                    horse-leg-half horse-gait horse-bob rider-foot-side rider-foot-height)
@@ -565,7 +568,7 @@ rester celle d'un banc d'essai sans fenêtre."
                  (weapon (aref regiment-weapons regiment-index))
                  ;; Arme en main, l'ancienne jusqu'à la fin de l'animation de
                  ;; son dernier coup (SHOWN-WEAPON).
-                 (hand (shown-weapon (regiment-stats (aref regiments regiment-index))
+                 (hand (shown-weapon (soldier-stats loadouts soldier-loadouts i)
                                      (aref soldier-weapons i) (aref switch-timers i)
                                      (+ alpha (float (min 1000000 (- tick (aref strike-ticks i))) 1f0))
                                      (if (zerop (aref soldier-weapons i))
