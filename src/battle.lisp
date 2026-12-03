@@ -20,9 +20,6 @@ pour reproduire une bataille.")
    (regiments :initform (make-array 0 :adjustable t :fill-pointer t) :reader battle-regiments)
    (soldiers :initform (make-soldiers) :reader battle-soldiers
              :documentation "Tableaux typés des soldats de tous les régiments.")
-   (loadouts :initform (make-array 0 :adjustable t :fill-pointer t) :reader battle-loadouts
-             :documentation "Stats des dotations de la bataille, chacune une fois (REGIMENT-STATS) :
-SOLDIERS-LOADOUT donne l'indice de celle de chaque soldat.")
    (terrain :initarg :terrain :initform nil :accessor battle-terrain
             :documentation "Carte d'élévation (terrain.lisp), ou NIL : terrain plat.")
    (grid :initarg :grid :reader battle-grid
@@ -60,18 +57,15 @@ en tête de chaque tick.")))
   (make-instance 'battle :seed seed :rng (make-rng seed)
                          :grid (make-spatial-grid :size size)))
 
+(defun battle-loadouts (battle)
+  "Stats des dotations de BATTLE (SOLDIERS-LOADOUTS)."
+  (soldiers-loadouts (battle-soldiers battle)))
+
 (defun loadout-index (battle stats)
   "Indice de STATS dans BATTLE-LOADOUTS, ajoutées si elles n'y sont pas encore."
   (let ((loadouts (battle-loadouts battle)))
     (or (position stats loadouts)
         (vector-push-extend stats loadouts))))
-
-(declaim (inline soldier-stats))
-(defun soldier-stats (loadouts soldier-loadouts i)
-  "Stats de la dotation du soldat I : LOADOUTS est BATTLE-LOADOUTS,
-SOLDIER-LOADOUTS le tableau SOLDIERS-LOADOUT."
-  (declare (type vector loadouts) (type fixnum-array soldier-loadouts) (type fixnum i))
-  (the regiment-stats (aref loadouts (aref soldier-loadouts i))))
 
 (defun default-stance (stats)
   "Posture par défaut d'un régiment aux STATS : la cavalerie (une monture)
@@ -118,6 +112,7 @@ Renvoie le régiment."
     (vector-push-extend regiment regiments)
     (ensure-grid-capacity (battle-grid battle) (soldiers-capacity soldiers))
     (setf (battle-max-radius battle) (max (battle-max-radius battle) (stats-radius stats)))
+    (make-regiment-cases regiment)
     (order-move regiment x y facing)
     ;; Rangs pleins, chacun à son rang et sa file.
     (layout-regiment regiment soldiers)

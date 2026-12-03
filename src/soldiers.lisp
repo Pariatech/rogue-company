@@ -34,6 +34,9 @@ retourner. L'écart entre les deux seuils évite qu'il alterne à la limite.")
 (defclass soldiers ()
   ((count :initform 0 :accessor soldiers-count :type fixnum
           :documentation "Indices réservés : la somme des capacités des régiments.")
+   (loadouts :initform (make-array 0 :adjustable t :fill-pointer t) :reader soldiers-loadouts
+             :documentation "Stats des dotations de la bataille, chacune une fois (REGIMENT-STATS) :
+LOADOUT donne l'indice de celle de chaque soldat (SOLDIER-STATS).")
    (x :initform (make-float-array 0) :reader soldiers-x :type float-array
       :documentation "Position, en mètres.")
    (y :initform (make-float-array 0) :reader soldiers-y :type float-array)
@@ -59,8 +62,8 @@ retourner. L'écart entre les deux seuils évite qu'il alterne à la limite.")
              :type fixnum-array :documentation "Indice du régiment dans la bataille.")
    (loadout :initform (make-array 0 :element-type 'fixnum) :reader soldiers-loadout
             :type fixnum-array
-            :documentation "Indice de sa dotation dans BATTLE-LOADOUTS (battle.lisp) : ses
-stats viennent de là (SOLDIER-STATS), pas de son régiment.")
+            :documentation "Indice de sa dotation dans LOADOUTS : ses stats viennent de là
+(SOLDIER-STATS), pas de son régiment.")
    (walking :initform (make-array 0 :element-type 'fixnum) :reader soldiers-walking
             :type fixnum-array
             :documentation "1 si le soldat marche face à sa destination, 0 s'il fait face au front.")
@@ -118,6 +121,21 @@ seulement quand le régiment se reforme.")
    (momentum :initform (make-float-array 0) :reader soldiers-momentum :type float-array
              :documentation "Élan d'un cavalier lancé à la charge, en m/s (penetration.lisp) :
 0 au repos, -1 dépensé jusqu'à la charge suivante.")))
+
+(declaim (inline soldier-stats))
+(defun soldier-stats (loadouts soldier-loadouts i)
+  "Stats de la dotation du soldat I : LOADOUTS est SOLDIERS-LOADOUTS,
+SOLDIER-LOADOUTS le tableau SOLDIERS-LOADOUT."
+  (declare (type vector loadouts) (type (simple-array fixnum (*)) soldier-loadouts)
+           (type fixnum i))
+  (the regiment-stats (aref loadouts (aref soldier-loadouts i))))
+
+(defun soldier-weapon-key (soldiers i)
+  "Arme principale de la dotation du soldat I (l'objet de son emplacement :MAIN,
+:PIKE par exemple), ou NIL : ce que la gravité compare à l'arme attendue d'une
+case (cases.lisp)."
+  (getf (stats-loadout (soldier-stats (soldiers-loadouts soldiers) (soldiers-loadout soldiers) i))
+        :main))
 
 (defun make-float-array (size)
   (make-array size :element-type 'single-float :initial-element 0f0))

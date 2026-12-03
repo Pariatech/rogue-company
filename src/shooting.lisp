@@ -144,21 +144,28 @@ ne visent pas encore d'indice."
          (reloads (soldiers-reload soldiers))
          (bearer (regiment-bearer regiment)))
     (when (> (regiment-depth regiment) 1)
-      (dotimes (f files)
-        (let ((head (loop for i from start below end
-                          when (= (aref file-of i) f) return i
-                          when (plusp (aref ranks i)) return nil)))
-          ;; HEAD : l'homme de tête de la file F, au premier rang. La file tourne
-          ;; s'il a tiré : il passe, d'échange en échange, à la place du dernier.
-          (when (and head (/= head bearer) (plusp (aref reloads head)))
-            (let ((tail head))
-              (loop for i from (1+ head) below end
-                    when (and (= (aref file-of i) f) (/= i bearer))
-                      do (swap-soldier-data soldiers tail i)
-                         (setf tail i))
-              ;; L'homme qui vient de tirer gagne l'arrière par l'intervalle à
-              ;; droite de sa file (STEER-COUNTERMARCH).
-              (when (> tail head) (setf (aref march tail) 1))))))
+      (let ((count 0))
+        (dotimes (f files)
+          (let ((head (loop for i from start below end
+                            when (= (aref file-of i) f) return i
+                            when (plusp (aref ranks i)) return nil)))
+            ;; HEAD : l'homme de tête de la file F, au premier rang. La file tourne
+            ;; s'il a tiré : une permutation (cases.lisp), où chacun prend la case
+            ;; de l'homme devant lui, et lui celle du dernier.
+            (when (and head (/= head bearer) (plusp (aref reloads head)))
+              (let ((ahead head))
+                (loop for i from (1+ head) below end
+                      when (and (= (aref file-of i) f) (/= i bearer))
+                        do (set-move regiment count i (soldier-case regiment soldiers ahead))
+                           (incf count)
+                           (setf ahead i))
+                (when (/= ahead head)
+                  (set-move regiment count head (soldier-case regiment soldiers ahead))
+                  (incf count)
+                  ;; L'homme qui vient de tirer gagne l'arrière par l'intervalle à
+                  ;; droite de sa file (STEER-COUNTERMARCH) : le drapeau le suit.
+                  (setf (aref march head) 1))))))
+        (move-soldiers regiment soldiers count))
       (setf (regiment-slots-dirty-p regiment) t))))
 
 (defun steer-countermarch (regiment soldiers)

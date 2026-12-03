@@ -103,7 +103,27 @@ le moral ne remonte pas sous le feu.")
    (kills :initform 0 :accessor regiment-kills :type fixnum
           :documentation "Ennemis tués, convertis en expérience après la bataille.")
    (slots-dirty :initform t :accessor regiment-slots-dirty-p
-                :documentation "Les emplacements sont à recalculer au prochain tick.")))
+                :documentation "Les emplacements sont à recalculer au prochain tick.")
+   ;; Cases (cases.lisp) : la case (RANK, FILE) est la n° RANK × CASE-FILES + FILE.
+   (case-files :initform 1 :accessor regiment-case-files :type fixnum
+               :documentation "Files de la grille des cases, celles de la dernière reformation.")
+   (case-weapons :initform #() :accessor regiment-case-weapons :type simple-vector
+                 :documentation "Arme attendue de chaque case : seul un soldat de cette arme
+principale (SOLDIER-WEAPON-KEY) y vient par gravité.")
+   (case-dormant :initform #* :accessor regiment-case-dormant :type simple-bit-vector
+                 :documentation "1 pour une case vidée par un déplacement vers un autre
+rectangle : ni la gravité ni la reformation ne la remplissent.")
+   (case-rectangles :initform (make-array 0 :element-type 'fixnum)
+                    :accessor regiment-case-rectangles :type (simple-array fixnum (*))
+                    :documentation "Rectangle dessiné d'où vient chaque case.")
+   (case-occupants :initform (make-array 0 :element-type 'fixnum)
+                   :accessor regiment-case-occupants :type (simple-array fixnum (*))
+                   :documentation "Brouillon : occupant de chaque case, ou -1, refait à
+chaque déplacement (MOVE-SOLDIERS).")
+   (moves :initform (make-array 0 :element-type 'fixnum) :accessor regiment-moves
+          :type (simple-array fixnum (*))
+          :documentation "Brouillon des déplacements : par déplacement, soldat, case visée,
+validité (MOVE-SOLDIERS).")))
 
 (defun regiment-traits (regiment)
   (stats-traits (regiment-stats regiment)))
@@ -341,6 +361,8 @@ de file."
       (multiple-value-bind (rank file) (dense-place k alive files)
         (setf (aref (soldiers-rank soldiers) (+ start k)) rank
               (aref (soldiers-file soldiers) (+ start k)) file)))
+    ;; Les cases prennent la nouvelle grille (cases.lisp).
+    (reset-cases regiment)
     ;; Les indices ne bougent pas : le porteur reste le même homme.
     (refresh-layout regiment soldiers :keep (regiment-bearer regiment))))
 

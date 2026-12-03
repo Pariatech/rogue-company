@@ -14,6 +14,7 @@
                (:file "formation")
                (:file "soldiers")
                (:file "regiment")
+               (:file "cases")
                (:file "spatial-grid")
                (:file "terrain")
                (:file "collision")
@@ -55,6 +56,7 @@
   :serial t
   :components ((:file "package")
                (:file "formation-tests")
+               (:file "cases-tests")
                (:file "battle-tests")
                (:file "collision-tests")
                (:file "terrain-tests")
@@ -72,5 +74,5 @@
              (when (member nil (mapcar (lambda (suite)
                                        (uiop:symbol-call :fiveam :run!
                                                          (uiop:find-symbol* suite :rogue-company/tests)))
-                                     '(:formation :battle :collision :terrain :combat :flanks :stances :equipment :charge :command :ai :ai-plan :victory :replay)))
+                                     '(:formation :cases :battle :collision :terrain :combat :flanks :stances :equipment :charge :command :ai :ai-plan :victory :replay)))
                (error "Des tests ont échoué."))))

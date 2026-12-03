@@ -764,15 +764,12 @@ plage, qui revérifie l'indice I, voit tous les morts."
          (fallen-x (when (= i bearer) (aref (soldiers-x soldiers) i)))
          (fallen-y (when (= i bearer) (aref (soldiers-y soldiers) i))))
     (when (= i bearer) (setf bearer -1))
-    ;; La file avance : l'homme du rang suivant, dans la même file, prend
-    ;; l'indice (donc le rang) du trou.
+    ;; Gravité (cases.lisp) : le premier homme de l'arme attendue derrière le
+    ;; trou, dans la même file, prend l'indice (donc la case) du trou ; sa case
+    ;; se vide à son tour.
     (loop
       (let* ((rank (aref ranks hole))
-             (next (loop for j from (1+ hole) below end
-                         when (and (= (aref ranks j) (1+ rank)) (= (aref files j) file))
-                           return j
-                         when (> (aref ranks j) (1+ rank))
-                           return nil)))
+             (next (gravity-source regiment soldiers hole)))
         (unless next (return))
         (move-soldier soldiers next hole)
         (when (= next bearer) (setf bearer hole))
