@@ -3,10 +3,11 @@
 ;;; Tir : arquebuses et mousquets, sans projectiles simulés. À chaque tick,
 ;;; chaque soldat d'un régiment de tireurs décide s'il tire : arme de tir en
 ;;; main et chargée, dans les *FIRING-RANKS* premiers rangs (à genoux, courbé,
-;;; debout), un régiment ennemi à portée devant sa formation. Le coup vise un
-;;; soldat tiré au hasard dans les deux premiers rangs de ce régiment, les plus
-;;; exposés ; la chance de toucher baisse avec la distance et la couverture de
-;;; la cible. Les tireurs partent chargés : la première décharge est une salve,
+;;; debout), un régiment ennemi à portée devant sa formation. Chaque tireur
+;;; choisit sa cible (SHOT-TARGET, targeting.lisp) parmi les soldats des deux
+;;; premiers rangs ennemis, les plus exposés, le régiment visé par son ordre
+;;; d'attaque d'abord ; la chance de toucher baisse avec la distance et la
+;;; couverture de la cible. Les tireurs partent chargés : la première décharge est une salve,
 ;;; et les suivantes, au rechargement près, aussi.
 ;;;
 ;;; Au contact, le soldat prend son arme secondaire (ACQUIRE-TARGETS,
@@ -404,6 +405,7 @@ STRIKE, appliqués ensuite par APPLY-DAMAGE."
          (strike-ticks (soldiers-strike-tick soldiers))
          (damages (soldiers-damage soldiers))
          (last-attackers (soldiers-last-attacker soldiers))
+         (soldier-regiments (soldiers-regiment soldiers))
          ;; Stats de chaque soldat : celles de sa dotation (battle.lisp).
          (loadouts (battle-loadouts battle))
          (soldier-loadouts (soldiers-loadout soldiers))
@@ -415,7 +417,7 @@ STRIKE, appliqués ensuite par APPLY-DAMAGE."
          (stun-rate (* (the single-float *stun-seconds-per-damage*)
                        #.(float +ticks-per-second+ 1f0))))
     (declare (type vector regiments loadouts)
-             (type fixnum-array soldier-loadouts)
+             (type fixnum-array soldier-loadouts soldier-regiments)
              (type fixnum tick firing-ranks)
              (type float-array xs ys prev-xs prev-ys damages)
              (type single-float still2)
@@ -427,8 +429,9 @@ STRIKE, appliqués ensuite par APPLY-DAMAGE."
                         (not (regiment-routed-p regiment))
                         ;; En mêlée, les tireurs se battent à l'épée.
                         (not (regiment-in-melee-p regiment)))
-               ;; Portée du régiment, pour choisir sa cible ; chaque tireur tire
-               ;; ensuite avec les stats de sa dotation.
+               ;; Portée du régiment, pour savoir s'il a un ennemi en vue (et
+               ;; régler ses salves) ; chaque tireur choisit ensuite sa cible et
+               ;; tire avec les stats de sa dotation (SHOT-TARGET).
                (let* ((range (attack-reach (stats-primary (regiment-stats regiment))))
                       (start (regiment-start regiment))
                       (bearer (regiment-bearer regiment))
@@ -487,12 +490,15 @@ STRIKE, appliqués ensuite par APPLY-DAMAGE."
                                   (ready (+ volley-rank volley-depth))
                                   (t volley-rank)))
                       (shots 0)
-                      ;; Soldats exposés de l'ennemi : ses deux premiers rangs, en
-                      ;; tête de sa plage.
-                      (enemy-exposed (if enemy (rank-count enemy soldiers 0 2) 0)))
-                 (declare (type single-float range)
+                      ;; Choc d'une balle de salve sur le moral de sa cible : un
+                      ;; rang complet ôte *VOLLEY-SHOCK*.
+                      (shock (/ (the single-float *volley-shock*)
+                                (float (max 1 (formation-files (regiment-formation regiment)
+                                                               (regiment-alive regiment)))
+                                       1f0))))
+                 (declare (type single-float range shock)
                           (type fixnum start bearer index volley-rank volley-depth rank-size
-                                low high shots enemy-exposed))
+                                low high shots))
                  (loop for i of-type fixnum from start below (regiment-end regiment)
                        do (when (= 0 (aref weapons i))
                             (when (plusp (aref reloads i))
@@ -508,63 +514,51 @@ STRIKE, appliqués ensuite par APPLY-DAMAGE."
                                        (< (+ (expt (- (aref xs i) (aref prev-xs i)) 2)
                                              (expt (- (aref ys i) (aref prev-ys i)) 2))
                                           still2))
-                              (let* ((enemy-start (regiment-start enemy))
-                                     (exposed (max 1 enemy-exposed))
-                                     (j enemy-start)
-                                     (distance most-positive-single-float))
-                                (declare (type fixnum enemy-start exposed j)
-                                         (type single-float distance))
-                                ;; Un ennemi exposé à portée : jusqu'à trois tirages
-                                ;; (de biais, les plus éloignés sont hors de portée).
-                                (loop repeat 3
-                                      do (let* ((k (+ enemy-start (rng-below rng exposed)))
-                                                (dx (- (aref xs k) (aref xs i)))
-                                                (dy (- (aref ys k) (aref ys i)))
-                                                (d (sqrt (+ (* dx dx) (* dy dy)))))
-                                           (declare (type fixnum k) (type single-float dx dy d))
-                                           (when (< d distance) (setf j k distance d)))
-                                      until (<= distance range))
-                                ;; Hors de portée : il garde sa charge.
-                                (when (<= distance range)
-                                  (let* ((shooter (soldier-stats loadouts soldier-loadouts i))
-                                         (attack (stats-primary shooter))
-                                         (reload (attack-cooldown attack))
-                                         (defender (soldier-stats loadouts soldier-loadouts j))
-                                         (chance (max min-chance
-                                                      (min max-chance
-                                                           (- (+ (the single-float
-                                                                      (stats-marksmanship shooter))
-                                                                 (the single-float
-                                                                      (attack-accuracy attack)))
-                                                              (* falloff (/ distance range))
-                                                              (the single-float
-                                                                   (stats-cover defender)))))))
-                                    (declare (type single-float chance) (type fixnum reload))
-                                    (setf (aref reloads i)
-                                          (+ reload (rng-below rng (max 1 (round (* jitter reload)))))
-                                          (aref strike-ticks i) tick
-                                          (regiment-fire-tick regiment) tick
-                                          (regiment-fire-tick enemy) tick)
-                                    (incf shots)
-                                    (when (< (rng-float rng) chance)
-                                      (let ((damage (+ (max 0f0 (- (the single-float (attack-damage attack))
-                                                                   (the single-float (stats-armor defender))))
-                                                       (the single-float (attack-piercing attack)))))
-                                        (record-wound wounds (aref xs j) (aref ys j)
-                                                      (aref xs i) (aref ys i) damage tick)
-                                        (incf (aref damages j) damage)
-                                        (setf (aref last-attackers j) index
-                                              (aref stuns j)
-                                              (max (aref stuns j)
-                                                   (the fixnum (round (* damage stun-rate)))))))))))))
+                              ;; Chacun sa cible (targeting.lisp) ; sans
+                              ;; ennemi à sa portée, il garde sa charge.
+                              (let* ((shooter (soldier-stats loadouts soldier-loadouts i))
+                                     (attack (stats-primary shooter))
+                                     (reach (attack-reach attack)))
+                                (declare (type single-float reach))
+                                (multiple-value-bind (j distance) (shot-target battle regiment i reach)
+                                  (declare (type fixnum j) (type single-float distance))
+                                  (when (>= j 0)
+                                    (let* ((reload (attack-cooldown attack))
+                                           (defender (soldier-stats loadouts soldier-loadouts j))
+                                           (hit (aref regiments (aref soldier-regiments j)))
+                                           (chance (max min-chance
+                                                        (min max-chance
+                                                             (- (+ (the single-float
+                                                                        (stats-marksmanship shooter))
+                                                                   (the single-float
+                                                                        (attack-accuracy attack)))
+                                                                (* falloff (/ distance reach))
+                                                                (the single-float
+                                                                     (stats-cover defender)))))))
+                                      (declare (type single-float chance) (type fixnum reload))
+                                      (setf (aref reloads i)
+                                            (+ reload (rng-below rng (max 1 (round (* jitter reload)))))
+                                            (aref strike-ticks i) tick
+                                            (regiment-fire-tick regiment) tick
+                                            (regiment-fire-tick hit) tick)
+                                      (incf shots)
+                                      ;; Une salve ébranle le moral de ceux qu'elle
+                                      ;; vise, par balle.
+                                      (when volley
+                                        (lose-morale hit shock))
+                                      (when (< (rng-float rng) chance)
+                                        (let ((damage (+ (max 0f0 (- (the single-float (attack-damage attack))
+                                                                     (the single-float (stats-armor defender))))
+                                                         (the single-float (attack-piercing attack)))))
+                                          (record-wound wounds (aref xs j) (aref ys j)
+                                                        (aref xs i) (aref ys i) damage tick)
+                                          (incf (aref damages j) damage)
+                                          (setf (aref last-attackers j) index
+                                                (aref stuns j)
+                                                (max (aref stuns j)
+                                                     (the fixnum (round (* damage stun-rate))))))))))))))
                  ;; Salve tirée : la cible est ébranlée ; puis l'exercice.
                  (when (and volley (plusp shots))
-                   (lose-morale enemy (* (the single-float *volley-shock*)
-                                         (/ (float shots 1f0)
-                                            (float (max 1 (formation-files
-                                                           (regiment-formation regiment)
-                                                           (regiment-alive regiment)))
-                                                   1f0))))
                    (case (regiment-drill regiment)
                      ;; Salve et salvée : rien à faire, chacun recharge sur place.
                      ((:volley :salvo))

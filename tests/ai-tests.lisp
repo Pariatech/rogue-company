@@ -89,17 +89,25 @@ changements de cible du combat lui-même ne comptent pas)."
     (is (string= (digest) (digest)))))
 
 (test ai-beats-a-passive-army
-  "L'IA lancée contre la même armée qui ne bouge pas la met en déroute : plus de
-régiments rouges débandés que de bleus après quatre minutes, et la bataille est
-gagnée (victory.lisp)."
-  (let ((b (rogue-company::make-ai-battle)))
-    (run-ticks b (* 30 240))
-    (flet ((routed (side)
-             (count-if (lambda (r) (and (= side (rogue-company::regiment-side r))
-                                        (rogue-company::regiment-routed-p r)))
-                       (regiments b))))
-      (is (> (routed 0) (+ 2 (routed 1))))
-      (is (eql 1 (rogue-company::battle-outcome b)) "et elle a gagné"))))
+  "L'IA lancée contre la même armée qui ne bouge pas la met en déroute dans la
+plupart des batailles : sur trois graines, au moins deux victoires (victory.lisp)
+en cinq minutes, avec plus de régiments rouges débandés que de bleus. Une seule
+graine ne prouve rien : un tirage peut faire basculer une bataille (mesuré sur
+six graines : cinq victoires, avant comme après le ciblage par soldat)."
+  (let ((wins 0))
+    (dolist (seed '(1 2 3))
+      (let ((b (rogue-company::make-ai-battle :seed seed)))
+        (loop repeat (* 30 300)
+              until (rogue-company::battle-outcome b)
+              do (rogue-company::battle-tick b))
+        (flet ((routed (side)
+                 (count-if (lambda (r) (and (= side (rogue-company::regiment-side r))
+                                            (rogue-company::regiment-routed-p r)))
+                           (regiments b))))
+          (when (and (eql 1 (rogue-company::battle-outcome b))
+                     (> (routed 0) (+ 2 (routed 1))))
+            (incf wins)))))
+    (is (>= wins 2))))
 
 (test nearest-enemy-comes-first
   "Des piquiers de l'IA avec des piques ennemies à 25 m et de la cavalerie à

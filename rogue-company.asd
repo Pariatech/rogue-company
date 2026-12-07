@@ -24,6 +24,7 @@
                (:file "wounds")
                (:file "flanks")
                (:file "combat")
+               (:file "targeting")
                (:file "shooting")
                (:file "stances")
                (:file "morale")
