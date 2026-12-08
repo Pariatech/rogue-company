@@ -77,6 +77,11 @@ au prochain tick.")
 basses et arquebuses en joue, même sans ordre d'attaque.")
    (volley-rank :initform 0 :accessor regiment-volley-rank :type fixnum
                 :documentation "Feu par rang : rang qui tire la prochaine salve.")
+   (group :initform nil :accessor regiment-group
+          :documentation "Groupe de régiments liés auquel il appartient (groups.lisp), ou NIL.")
+   (pace :initform 0f0 :accessor regiment-pace :type single-float
+         :documentation "Pas de marche imposé par son groupe, en m/s (celui du plus lent),
+ou 0 : le sien.")
    (crouch :initform 0 :accessor regiment-crouch :type fixnum
            :documentation "Feu par rang : premiers rangs accroupis après avoir tiré.")
    (volley-timer :initform 0 :accessor regiment-volley-timer :type fixnum
@@ -423,7 +428,10 @@ ralenti ou hâté par la pente de TERRAIN."
                                   (regiment-charging-p regiment)
                                   (>= (regiment-charge-contact regiment) 0))
                               (stats-run-speed stats)
-                              (stats-speed stats))
+                              ;; Lié, il marche au pas du plus lent de son groupe.
+                              (if (plusp (regiment-pace regiment))
+                                  (min (stats-speed stats) (regiment-pace regiment))
+                                  (stats-speed stats)))
                           #.(float +ticks-per-second+ 1f0)))
                        (formation-facing (regiment-formation regiment))
                        (/ (stats-turn-rate stats) #.(float +ticks-per-second+ 1f0))

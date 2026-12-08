@@ -11,7 +11,8 @@
 ;;; sans glisser, front dans le sens de la marche. Ctrl + clic droit : en ligne,
 ;;; les régiments choisis côte à côte centrés sur ce point (COMMAND-LINE), dans
 ;;; l'ordre où ils sont de gauche à droite ; glisser choisit aussi le front.
-;;; T : halte sur place. E : exercice suivant (carré pour les piques, exercices
+;;; L : lie les régiments choisis en un groupe, qui bouge comme un seul corps
+;;; (groups.lisp), ou délie leur groupe. T : halte sur place. E : exercice suivant (carré pour les piques, exercices
 ;;; de tir pour les tireurs). P : posture suivante.
 ;;;
 ;;; Les fonctions d'ordre prennent la bataille et des coordonnées du monde, sans
@@ -87,49 +88,67 @@ moins de *PICK-RADIUS*, ou NIL."
     (setf (command-selection command)
           (remove-if-not (lambda (k) (and (< k (length regiments))
                                           (commandable-p (aref regiments k))))
-                         (command-selection command)))
+                         ;; Choisir un régiment lié choisit tout son groupe.
+                         (let ((indices '()))
+                           (dolist (k (command-selection command) (nreverse indices))
+                             (dolist (j (if (< k (length regiments))
+                                            (linked-indices (aref regiments k))
+                                            (list k)))
+                               (pushnew j indices))))))
     (mapcar (lambda (k) (aref regiments k)) (command-selection command))))
+
+(defun linked-indices (regiment)
+  "Indices des régiments du groupe de REGIMENT, ou le sien seul."
+  (let ((group (regiment-group regiment)))
+    (if group
+        (mapcar #'regiment-index (group-members group))
+        (list (regiment-index regiment)))))
 
 ;;; Ordres
 
 (defun move-places (battle regiments x y &optional facing)
   "Places d'une marche de REGIMENTS vers X, Y : liste de (régiment x y front).
-Leur centre commun va en X, Y, chacun garde sa place par rapport à lui ; fronts
-vers FACING (radians) s'il est donné, la disposition du groupe tournant
-d'autant ; sinon dans le sens de la marche."
+Chaque unité (un groupe de régiments liés, ou un régiment seul, COMMAND-UNITS)
+garde sa place par rapport à leur centre commun, qui va en X, Y ; fronts vers
+FACING (radians) s'il est donné, la disposition tournant d'autant ; sinon dans
+le sens de la marche. Un groupe replace ses régiments à leurs places."
   (when regiments
     (let* ((soldiers (battle-soldiers battle))
-           (centers (mapcar (lambda (r) (multiple-value-list (regiment-centroid r soldiers)))
-                            regiments))
+           (units (command-units regiments))
+           (centers (mapcar (lambda (u) (multiple-value-list (unit-center u soldiers))) units))
            (cx (/ (reduce #'+ centers :key #'first) (length centers)))
            (cy (/ (reduce #'+ centers :key #'second) (length centers)))
            (dx (- x cx)) (dy (- y cy))
            (heading (cond (facing (float facing 1f0))
                           ((> (+ (* dx dx) (* dy dy)) 1f0) (float (atan dy dx) 1f0))))
-           ;; Rotation de la disposition : de l'ancien front du groupe au nouveau.
+           ;; Rotation de la disposition : de l'ancien front au nouveau.
            (turn (if (and facing heading)
-                     (wrap-angle (- heading (formation-facing (regiment-formation (first regiments)))))
+                     (wrap-angle (- heading (unit-facing (first units))))
                      0f0))
            (c (cos turn)) (s (sin turn)))
-      (loop for regiment in regiments
-            for (rx ry) in centers
-            for ox = (- rx cx) for oy = (- ry cy)
-            collect (list regiment
-                          (+ x (- (* c ox) (* s oy)))
-                          (+ y (+ (* s ox) (* c oy)))
-                          (or heading (formation-facing (regiment-formation regiment))))))))
+      (loop for unit in units
+            for (ux uy) in centers
+            for ox = (- ux cx) for oy = (- uy cy)
+            append (unit-placements unit
+                                    (+ x (- (* c ox) (* s oy)))
+                                    (+ y (+ (* s ox) (* c oy)))
+                                    (or heading (unit-facing unit)))))))
 
 (defun command-move (battle regiments x y &optional facing)
-  "Envoie REGIMENTS vers le point X, Y, en gardant la disposition du groupe
-(MOVE-PLACES)."
-  (loop for (regiment px py front) in (move-places battle regiments x y facing)
-        do (order-move regiment px py front)))
+  "Envoie REGIMENTS vers le point X, Y, en gardant la disposition des unités
+(MOVE-PLACES) ; un groupe y garde aussi son orientation."
+  (let ((places (move-places battle regiments x y facing)))
+    (loop for (regiment px py front) in places
+          do (order-move regiment px py front))
+    (sync-group-facings regiments places)))
 
-(defun regiment-front-width (regiment)
-  "Largeur du front de REGIMENT en formation, en mètres."
-  (let ((formation (regiment-formation regiment)))
-    (+ 1f0 (* (formation-lateral-spacing formation)
-              (1- (formation-files formation (max 1 (regiment-alive regiment))))))))
+(defun sync-group-facings (regiments places)
+  "Après un ordre donné régiment par régiment (PLACES : (régiment x y front)),
+l'orientation de chaque groupe touché devient le front de ses régiments."
+  (dolist (unit (command-units regiments))
+    (when (typep unit 'regiment-group)
+      (let ((entry (find-if (lambda (e) (eq (regiment-group (first e)) unit)) places)))
+        (when entry (setf (group-facing unit) (fourth entry)))))))
 
 (defun line-facing (battle regiments x y facing)
   "Front d'une mise en ligne de REGIMENTS en X, Y : FACING s'il est donné, sinon
@@ -138,31 +157,35 @@ sont déjà."
   (if facing
       (float facing 1f0)
       (let* ((soldiers (battle-soldiers battle))
-             (centers (mapcar (lambda (r) (multiple-value-list (regiment-centroid r soldiers)))
-                              regiments))
+             (centers (mapcar (lambda (u) (multiple-value-list (unit-center u soldiers)))
+                              (command-units regiments)))
              (dx (- x (/ (reduce #'+ centers :key #'first) (length centers))))
              (dy (- y (/ (reduce #'+ centers :key #'second) (length centers)))))
         (if (> (+ (* dx dx) (* dy dy)) 1f0)
             (float (atan dy dx) 1f0)
-            (formation-facing (regiment-formation (first regiments)))))))
+            (unit-facing (first (command-units regiments)))))))
 
 (defun line-places (battle regiments x y facing)
-  "Places d'une mise en ligne : liste de (régiment x y), côte à côte le long du
-front FACING, centrée sur X, Y, *LINE-GAP* entre deux, rangés de gauche à
-droite selon leur position actuelle (ils ne se croisent pas en chemin)."
+  "Places d'une mise en ligne : liste de (régiment x y), unités côte à côte le
+long du front FACING, centrées sur X, Y, *LINE-GAP* entre deux, rangées de gauche
+à droite selon leur position actuelle (elles ne se croisent pas en chemin) ; un
+groupe compte pour son étendue et garde sa disposition."
   (let* ((soldiers (battle-soldiers battle))
          (rx (- (sin facing))) (ry (cos facing)) ; vers la droite du front
-         (sorted (sort (copy-list regiments) #'<
-                       :key (lambda (r) (multiple-value-bind (cx cy) (regiment-centroid r soldiers)
+         (sorted (sort (command-units regiments) #'<
+                       :key (lambda (u) (multiple-value-bind (cx cy) (unit-center u soldiers)
                                           (+ (* cx rx) (* cy ry))))))
-         (widths (mapcar #'regiment-front-width sorted))
-         (total (+ (reduce #'+ widths) (* *line-gap* (1- (length sorted)))))
+         (extents (mapcar (lambda (u) (multiple-value-list (unit-lateral-extent u))) sorted))
+         (total (+ (reduce #'+ extents :key (lambda (e) (- (second e) (first e))))
+                   (* *line-gap* (1- (length sorted)))))
          (offset (* -0.5f0 total)))
-    (loop for regiment in sorted
-          for width in widths
-          for center = (+ offset (* 0.5f0 width))
-          collect (list regiment (+ x (* center rx)) (+ y (* center ry)))
-          do (incf offset (+ width *line-gap*)))))
+    (loop for unit in sorted
+          for (left right) in extents
+          for center = (- offset left)
+          append (loop for (regiment px py) in (unit-placements unit (+ x (* center rx))
+                                                                 (+ y (* center ry)) facing)
+                       collect (list regiment px py))
+          do (incf offset (+ (- right left) *line-gap*)))))
 
 (defun command-line (battle regiments x y &optional facing)
   "Met REGIMENTS en ligne, côte à côte centrés sur X, Y (LINE-PLACES), fronts
@@ -170,18 +193,22 @@ vers FACING s'il est donné, sinon dans le sens de la marche."
   (when regiments
     (let ((facing (line-facing battle regiments x y facing)))
       (loop for (regiment px py) in (line-places battle regiments x y facing)
-            do (order-move regiment px py facing)))))
+            do (order-move regiment px py facing))
+      (dolist (unit (command-units regiments))
+        (when (typep unit 'regiment-group)
+          (setf (group-facing unit) facing))))))
 
 (defun command-attack (regiments target)
   (dolist (regiment regiments)
     (order-attack regiment target)))
 
 (defun command-halt (battle regiments)
-  "Arrête REGIMENTS où ils sont, front inchangé."
+  "Arrête REGIMENTS où ils sont, front inchangé ; un groupe se reforme à ses
+places autour de son centre."
   (let ((soldiers (battle-soldiers battle)))
-    (dolist (regiment regiments)
-      (multiple-value-bind (x y) (regiment-centroid regiment soldiers)
-        (order-move regiment x y (formation-facing (regiment-formation regiment)))))))
+    (dolist (unit (command-units regiments))
+      (multiple-value-bind (x y) (unit-center unit soldiers)
+        (order-unit-move unit x y (unit-facing unit))))))
 
 (defun drill-choices (regiment)
   "Exercices possibles de REGIMENT, dans l'ordre de E."
@@ -245,7 +272,9 @@ nombres, mots-clés), pour qu'il s'écrive et se relise tel quel :
   (:drill indice exercice)                SET-REGIMENT-DRILL
   (:stance indice posture)
   (:place indice x y orientation)         ORDER-MOVE d'un seul régiment (R)
-  (:charge camps)                         ORDER-CHARGE (C)"
+  (:charge camps)                         ORDER-CHARGE (C)
+  (:link indices)                         LINK-REGIMENTS (L, groups.lisp)
+  (:unlink indices)                       UNLINK-REGIMENTS"
   (let ((regiments (battle-regiments battle)))
     (flet ((pick (indices) (mapcar (lambda (k) (aref regiments k)) indices)))
       (destructuring-bind (kind &rest args) spec
@@ -263,7 +292,9 @@ nombres, mots-clés), pour qu'il s'écrive et se relise tel quel :
                      (setf (regiment-stance (aref regiments index)) stance)))
           (:place (destructuring-bind (index x y facing) args
                     (order-move (aref regiments index) x y facing)))
-          (:charge (order-charge battle :sides (first args))))))))
+          (:charge (order-charge battle :sides (first args)))
+          (:link (link-regiments battle (pick (first args))))
+          (:unlink (unlink-regiments battle (pick (first args)))))))))
 
 (defun player-order (battle spec)
   "Exécute l'ordre SPEC du joueur et l'inscrit au journal de BATTLE, avec le tick
@@ -311,11 +342,12 @@ où il prend effet (avant ce tick)."
                 (cond ((not (and regiment (commandable-p regiment)))
                        (unless shift (setf (command-selection command) nil)))
                       (shift
-                       (let ((k (regiment-index regiment)))
+                       (let ((k (regiment-index regiment))
+                             (linked (linked-indices regiment)))
                          (setf (command-selection command)
                                (if (member k (command-selection command))
-                                   (remove k (command-selection command))
-                                   (cons k (command-selection command))))))
+                                   (set-difference (command-selection command) linked)
+                                   (append linked (command-selection command))))))
                       (t (setf (command-selection command)
                                (list (regiment-index regiment))))))))))
     ;; Bouton droit : l'ordre, au point enfoncé ; glisser choisit l'orientation.
@@ -341,6 +373,14 @@ où il prend effet (avant ce tick)."
     (let ((regiments (selected-regiments command battle)))
       (when (and regiments (key-pressed-p :key-t))
         (player-order battle (list :halt (mapcar #'regiment-index regiments))))
+      ;; L : lie les régiments choisis, ou délie leur groupe s'ils en forment un.
+      (when (and regiments (key-pressed-p :key-l))
+        (let ((indices (mapcar #'regiment-index regiments))
+              (group (regiment-group (first regiments))))
+          (cond ((and group (every (lambda (r) (eq (regiment-group r) group)) regiments))
+                 (player-order battle (list :unlink indices)))
+                ((rest regiments)
+                 (player-order battle (list :link indices))))))
       (when (key-pressed-p :key-e)
         (dolist (regiment regiments)
           (when (drill-choices regiment)
@@ -380,6 +420,37 @@ où il prend effet (avant ce tick)."
                   (draw-line x2 y2 x3 y3 color)
                   (draw-line x3 y3 x4 y4 color)
                   (draw-line x4 y4 x1 y1 color))))))))))
+
+(defparameter *group-color* '(255 200 90 200) "Contour d'un groupe de régiments liés.")
+
+(defun draw-group-outline (group soldiers camera)
+  "Contour en tirets d'un groupe : le rectangle de tous les soldats de ses
+régiments qui tiennent, dans le repère du groupe."
+  (multiple-value-bind (cx cy) (group-center group soldiers)
+    (when cx
+      (let* ((facing (group-facing group)) (fx (cos facing)) (fy (sin facing))
+             (a0 0f0) (a1 0f0) (b0 0f0) (b1 0f0))
+        (dolist (regiment (group-members group))
+          (when (group-active-p regiment)
+            (loop for i from (regiment-start regiment) below (regiment-end regiment)
+                  for dx = (- (aref (soldiers-x soldiers) i) cx)
+                  for dy = (- (aref (soldiers-y soldiers) i) cy)
+                  for along = (+ (* dx fx) (* dy fy))
+                  for across = (- (* dy fx) (* dx fy))
+                  do (setf a0 (min a0 along) a1 (max a1 along)
+                           b0 (min b0 across) b1 (max b1 across)))))
+        (let ((pad 2.5f0))
+          (decf a0 pad) (incf a1 pad) (decf b0 pad) (incf b1 pad))
+        (flet ((corner (a b)
+                 (world->screen camera (+ cx (* a fx) (- (* b fy))) (+ cy (* a fy) (* b fx)))))
+          (let ((corners (list (multiple-value-list (corner a0 b0))
+                               (multiple-value-list (corner a1 b0))
+                               (multiple-value-list (corner a1 b1))
+                               (multiple-value-list (corner a0 b1)))))
+            (loop for (p q) on (append corners (list (first corners)))
+                  while q
+                  do (draw-dashed-line (first p) (second p) (first q) (second q)
+                                       *group-color*))))))))
 
 (defun draw-order-line (regiment battle camera)
   "Trait du régiment vers son ordre : le point de marche, ou le régiment attaqué."
@@ -504,6 +575,9 @@ les régiments du joueur (DRAW-ORDERS-PREVIEW)."
     (dolist (regiment regiments)
       (draw-regiment-outline regiment soldiers camera *selection-color*)
       (draw-order-line regiment battle camera))
+    (dolist (unit (command-units regiments))
+      (when (typep unit 'regiment-group)
+        (draw-group-outline unit soldiers camera)))
     ;; Cadre de sélection en cours.
     (let ((press (command-left-press command)))
       (when (mouse-moved-p press)

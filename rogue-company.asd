@@ -40,6 +40,7 @@
                (:file "soldier-parts")
                (:file "blood-view")
                (:file "tally-view")
+               (:file "groups")
                (:file "command")
                (:file "ai")
                (:file "ai-general")
@@ -67,6 +68,7 @@
                (:file "equipment-tests")
                (:file "charge-tests")
                (:file "command-tests")
+               (:file "group-tests")
                (:file "ai-tests")
                (:file "ai-plan-tests")
                (:file "victory-tests")
@@ -75,5 +77,5 @@
              (when (member nil (mapcar (lambda (suite)
                                        (uiop:symbol-call :fiveam :run!
                                                          (uiop:find-symbol* suite :rogue-company/tests)))
-                                     '(:formation :cases :battle :collision :terrain :combat :flanks :stances :equipment :charge :command :ai :ai-plan :victory :replay)))
+                                     '(:formation :cases :battle :collision :terrain :combat :flanks :stances :equipment :charge :command :groups :ai :ai-plan :victory :replay)))
                (error "Des tests ont échoué."))))

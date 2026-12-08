@@ -43,6 +43,8 @@ MAKE-DEMO-BATTLE ou MAKE-AI-BATTLE, avec sa graine et ses régiments (replay.lis
    (order-log :initform (make-array 0 :adjustable t :fill-pointer t) :reader battle-order-log
               :documentation "Ordres du joueur, (tick . ordre), dans l'ordre où il les a
 donnés (PLAYER-ORDER, command.lisp).")
+   (groups :initform nil :accessor battle-groups
+           :documentation "Groupes de régiments liés (groups.lisp).")
    (commanders :initform nil :accessor battle-commanders
                :documentation "Commandants des camps menés par l'IA (ai.lisp), réveillés
 en tête de chaque tick.")))
