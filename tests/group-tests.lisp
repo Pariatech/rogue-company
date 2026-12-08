@@ -86,3 +86,71 @@ sa droite, passent à l'ouest."
     (is (rogue-company::regiment-group (aref (rogue-company::battle-regiments b) 0)))
     (rogue-company::player-order b '(:unlink (0 1)))
     (is (null (rogue-company::battle-groups b)))))
+
+;;; Disposition Tercio
+
+(defun soldier-frame (b regiment group)
+  "Positions des soldats de REGIMENT dans le repère du groupe : liste de
+(en-avant . vers-la-droite) depuis le centre du groupe."
+  (let* ((soldiers (rogue-company::battle-soldiers b))
+         (facing (rogue-company::group-facing group))
+         (c (cos facing)) (s (sin facing)))
+    (multiple-value-bind (cx cy) (rogue-company::group-center group soldiers)
+      (loop for i from (rogue-company::regiment-start regiment) below (rogue-company::regiment-end regiment)
+            for dx = (- (aref (rogue-company::soldiers-x soldiers) i) cx)
+            for dy = (- (aref (rogue-company::soldiers-y soldiers) i) cy)
+            collect (cons (+ (* dx c) (* dy s)) (- (* dy c) (* dx s)))))))
+
+(test tercio-splits-one-shooter-regiment-into-two-sleeves
+  "Un seul régiment de tireurs lié à des piques : en Tercio, il se divise en deux
+manches de part et d'autre des piques, premiers rangs alignés."
+  (let* ((b (group-battle))
+         (rs (subseq (regiments b) 0 2))
+         (group (rogue-company::link-regiments b rs)))
+    (is (equal '(:free :tercio) (rogue-company::disposition-choices group)))
+    (rogue-company::player-order b '(:disposition (0 1) :tercio))
+    (loop repeat 900 do (rogue-company::battle-tick b))
+    (destructuring-bind (pikes shooters) rs
+      (is (plusp (rogue-company::formation-gap (rogue-company::regiment-formation shooters))))
+      (let* ((pike-pos (soldier-frame b pikes group))
+             (shot-pos (soldier-frame b shooters group))
+             (pike-left (reduce #'min pike-pos :key #'cdr))
+             (pike-right (reduce #'max pike-pos :key #'cdr))
+             (pike-front (reduce #'max pike-pos :key #'car))
+             (shot-front (reduce #'max shot-pos :key #'car)))
+        (is (notany (lambda (p) (< (- pike-left 1) (cdr p) (+ pike-right 1))) shot-pos)
+            "aucun tireur devant ou derrière les piques")
+        (is (< 40 (count-if (lambda (p) (< (cdr p) pike-left)) shot-pos)) "une manche à gauche")
+        (is (< 40 (count-if (lambda (p) (> (cdr p) pike-right)) shot-pos)) "une manche à droite")
+        (is (< (abs (- pike-front shot-front)) 1f0) "premiers rangs alignés")))))
+
+(test tercio-puts-two-shooter-regiments-on-each-wing
+  (let* ((b (group-battle)))
+    (rogue-company::add-regiment b (rogue-company::dotation-stats :arquebusiers) 105 :side 0 :x 0 :y -25)
+    (let* ((rs (list (aref (rogue-company::battle-regiments b) 0)
+                     (aref (rogue-company::battle-regiments b) 1)
+                     (aref (rogue-company::battle-regiments b) 3)))
+           (group (rogue-company::link-regiments b rs)))
+      (rogue-company::set-group-disposition group :tercio (rogue-company::battle-soldiers b))
+      (destructuring-bind (p1 p2 p3) (rogue-company::group-places group)
+        (is (near 0 (cdr p1) 0.1) "piques au centre")
+        (is (< (* (cdr p2) (cdr p3)) 0) "un régiment de tireurs de chaque côté")
+        (is (> (min (abs (cdr p2)) (abs (cdr p3))) 15) "hors du front des piques"))
+      (is (every (lambda (r) (zerop (rogue-company::formation-gap (rogue-company::regiment-formation r))))
+                 rs)
+          "pas de manches"))))
+
+(test free-disposition-restores-the-link-places
+  (let* ((b (group-battle))
+         (rs (subseq (regiments b) 0 2))
+         (group (rogue-company::link-regiments b rs))
+         (before (copy-tree (rogue-company::group-places group)))
+         (soldiers (rogue-company::battle-soldiers b)))
+    (rogue-company::set-group-disposition group :tercio soldiers)
+    (rogue-company::set-group-disposition group :free soldiers)
+    (is (equal before (rogue-company::group-places group)))
+    (is (zerop (rogue-company::formation-gap (rogue-company::regiment-formation (second rs)))))
+    (rogue-company::set-group-disposition group :tercio soldiers)
+    (rogue-company::unlink-regiments b rs)
+    (is (zerop (rogue-company::formation-gap (rogue-company::regiment-formation (second rs))))
+        "délié, il referme son front")))

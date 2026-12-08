@@ -10,8 +10,11 @@
 ;;; MOVE-REGIMENT).
 ;;;
 ;;; Les places sont prises là où sont les régiments au moment du lien, et
-;;; relatives à leur centre commun ; une disposition de groupe (le Tercio) les
-;;; posera plus tard. Un régiment mort ou débandé reste dans son groupe, sans
+;;; relatives à leur centre commun (disposition :FREE) ; la disposition :TERCIO
+;;; (G) les pose : les piques au centre, les tireurs sur les ailes, alignés sur
+;;; leur front, le reste derrière (TERCIO-PLACES). Un seul régiment de tireurs se
+;;; divise en deux manches par un écart au milieu de son front (FORMATION-GAP),
+;;; où se tiennent les piques. Un régiment mort ou débandé reste dans son groupe, sans
 ;;; compter : le centre du groupe se déduit de ceux qui tiennent.
 
 (defclass regiment-group ()
@@ -21,7 +24,12 @@
            :documentation "Place de chaque régiment, dans l'ordre de MEMBERS : (en-avant
 . vers-la-droite), en mètres, dans le repère du groupe.")
    (facing :initarg :facing :accessor group-facing :type single-float
-           :documentation "Orientation du front du groupe, en radians."))
+           :documentation "Orientation du front du groupe, en radians.")
+   (disposition :initform :free :accessor group-disposition
+                :documentation "Disposition du groupe : :FREE (les places du lien) ou :TERCIO
+(TERCIO-PLACES), qu'un ordre de marche ou une halte refait.")
+   (link-places :initarg :places :accessor group-link-places
+                :documentation "Places prises au lien, que la disposition :FREE reprend."))
   (:documentation "Régiments liés qui bougent comme un seul corps."))
 
 (defun group-active-p (regiment)
@@ -62,8 +70,10 @@ front vers FACING : liste de (régiment x y front)."
                     (list regiment px py (float facing 1f0)))))
 
 (defun order-group-move (group x y facing)
-  "Envoie GROUP en X, Y, front vers FACING : chaque régiment qui tient à sa place."
+  "Envoie GROUP en X, Y, front vers FACING : chaque régiment qui tient à sa place,
+la disposition refaite d'après ce qu'il reste de chacun (LAYOUT-GROUP)."
   (setf (group-facing group) (float facing 1f0))
+  (layout-group group)
   (loop for (regiment px py front) in (group-placements group x y facing)
         do (order-move regiment px py front)))
 
@@ -82,8 +92,128 @@ fronts compris (REGIMENT-FRONT-WIDTH)."
 (defun regiment-front-width (regiment)
   "Largeur du front de REGIMENT en formation, en mètres."
   (let ((formation (regiment-formation regiment)))
-    (+ 1f0 (* (formation-lateral-spacing formation)
-              (1- (formation-files formation (max 1 (regiment-alive regiment))))))))
+    (+ 1f0 (formation-width formation (formation-files formation (max 1 (regiment-alive regiment)))))))
+
+;;; Dispositions
+
+(defparameter *tercio-gap* 2f0
+  "Intervalle, en mètres, entre deux régiments d'un Tercio.")
+
+(defun regiment-half-depth (regiment)
+  "Demi-profondeur de REGIMENT reformé en rangs pleins, de centre à centre des
+rangs extrêmes, en mètres."
+  (let* ((formation (regiment-formation regiment))
+         (alive (max 1 (regiment-alive regiment)))
+         (ranks (ceiling alive (formation-dense-files formation alive))))
+    (* 0.5f0 (formation-spacing formation) (float (1- ranks) 1f0))))
+
+(defun tercio-possible-p (group)
+  "Le groupe a des piques et des tireurs qui tiennent."
+  (let ((roles (mapcar #'regiment-role (remove-if-not #'group-active-p (group-members group)))))
+    (and (member :pikes roles) (member :shooters roles) t)))
+
+(defun row-places (regiments front)
+  "Places de REGIMENTS côte à côte, centrés sur le côté, *TERCIO-GAP* entre deux,
+leurs premiers rangs alignés à FRONT (en avant) : alist régiment -> place."
+  (let* ((widths (mapcar #'regiment-front-width regiments))
+         (total (+ (reduce #'+ widths) (* *tercio-gap* (max 0 (1- (length regiments))))))
+         (offset (* -0.5f0 total)))
+    (loop for regiment in regiments
+          for width in widths
+          collect (cons regiment (cons (- front (regiment-half-depth regiment))
+                                       (+ offset (* 0.5f0 width))))
+          do (incf offset (+ width *tercio-gap*)))))
+
+(defun tercio-places (group)
+  "Disposition Tercio des régiments qui tiennent : alist régiment -> place, et
+l'écart à ouvrir dans le front de chacun (alist régiment -> mètres). Les piques
+au centre, côte à côte, premiers rangs à la ligne 0 ; les tireurs sur les ailes,
+le premier à gauche puis en alternant, premiers rangs sur la même ligne ; un
+seul régiment de tireurs se divise en deux manches autour des piques. Les
+autres derrière les piques."
+  (let* ((active (remove-if-not #'group-active-p (group-members group)))
+         (pikes (remove :pikes active :key #'regiment-role :test-not #'eq))
+         (shooters (remove :shooters active :key #'regiment-role :test-not #'eq))
+         (others (set-difference active (append pikes shooters)))
+         (places (row-places pikes 0f0))
+         (half-line (* 0.5f0 (+ (reduce #'+ (mapcar #'regiment-front-width pikes))
+                                (* *tercio-gap* (max 0 (1- (length pikes)))))))
+         (gaps '()))
+    (if (rest shooters)
+        (let ((left half-line) (right half-line))
+          (loop for regiment in shooters
+                for k from 0
+                for width = (regiment-front-width regiment)
+                for forward = (- (regiment-half-depth regiment))
+                do (if (evenp k)
+                       (progn (push (cons regiment (cons forward (- (+ left *tercio-gap* (* 0.5f0 width)))))
+                                    places)
+                              (incf left (+ *tercio-gap* width)))
+                       (progn (push (cons regiment (cons forward (+ right *tercio-gap* (* 0.5f0 width))))
+                                    places)
+                              (incf right (+ *tercio-gap* width))))))
+        (let* ((regiment (first shooters))
+               (formation (regiment-formation regiment))
+               (alive (max 1 (regiment-alive regiment)))
+               (files (formation-dense-files formation alive))
+               (spacing (formation-lateral-spacing formation))
+               ;; La file la plus au centre de chaque manche à *TERCIO-GAP* des
+               ;; piques ; le milieu de l'écart sur l'axe du groupe, même avec
+               ;; un nombre impair de files.
+               (gap (max 0f0 (- (+ (* 2f0 half-line) (* 2f0 *tercio-gap*)) spacing)))
+               (shift (* spacing (- (* 0.5f0 files) (floor files 2)))))
+          (push (cons regiment gap) gaps)
+          (push (cons regiment (cons (- (regiment-half-depth regiment)) shift)) places)))
+    (when others
+      (let ((rear (- (* 2f0 (reduce #'max pikes :key #'regiment-half-depth)))))
+        (setf places (append places (row-places others (- rear *tercio-gap* 0.5f0))))))
+    (values places gaps)))
+
+(defun set-regiment-gap (regiment gap)
+  (let ((formation (regiment-formation regiment)))
+    (unless (= gap (formation-gap formation))
+      (setf (formation-gap formation) (float gap 1f0)
+            (regiment-reform-pending-p regiment) t
+            (regiment-slots-dirty-p regiment) t))))
+
+(defun layout-group (group)
+  "Refait les places du groupe selon sa disposition, et l'écart du front de
+chacun de ses régiments."
+  (if (and (eq (group-disposition group) :tercio) (tercio-possible-p group))
+      (multiple-value-bind (places gaps) (tercio-places group)
+        (setf (group-places group)
+              (loop for regiment in (group-members group)
+                    for old in (group-places group)
+                    collect (or (cdr (assoc regiment places)) old)))
+        (dolist (regiment (group-members group))
+          (set-regiment-gap regiment (or (cdr (assoc regiment gaps)) 0f0))))
+      (progn
+        (setf (group-places group) (copy-list (group-link-places group)))
+        (dolist (regiment (group-members group))
+          (set-regiment-gap regiment 0f0)))))
+
+(defun disposition-choices (group)
+  (if (tercio-possible-p group) '(:free :tercio) '(:free)))
+
+(defun next-disposition (group)
+  (let ((choices (disposition-choices group)))
+    (or (second (member (group-disposition group) choices)) (first choices))))
+
+(defun set-group-disposition (group disposition soldiers)
+  "Passe GROUP à DISPOSITION et le reforme sur place : les piques (à défaut le
+premier régiment qui tient) restent où elles sont, les autres prennent leurs
+places autour d'elles."
+  (setf (group-disposition group) disposition)
+  (layout-group group)
+  (let ((anchor (or (find :pikes (remove-if-not #'group-active-p (group-members group))
+                          :key #'regiment-role)
+                    (find-if #'group-active-p (group-members group)))))
+    (when anchor
+      (multiple-value-bind (ax ay) (regiment-centroid anchor soldiers)
+        (multiple-value-bind (ox oy)
+            (group-point 0f0 0f0 (group-facing group)
+                         (nth (position anchor (group-members group)) (group-places group)))
+          (order-group-move group (- ax ox) (- ay oy) (group-facing group)))))))
 
 ;;; Lier et délier
 
@@ -106,13 +236,17 @@ défait."
           (setf (group-members group) (remove regiment (group-members group))
                 (group-places group) (append (subseq (group-places group) 0 k)
                                              (nthcdr (1+ k) (group-places group)))
+                (group-link-places group) (append (subseq (group-link-places group) 0 k)
+                                                  (nthcdr (1+ k) (group-link-places group)))
                 (regiment-group regiment) nil
-                (regiment-pace regiment) 0f0))
+                (regiment-pace regiment) 0f0)
+          (set-regiment-gap regiment 0f0))
         (if (rest (group-members group))
             (refresh-group-pace group)
             (progn
               (dolist (rest (group-members group))
-                (setf (regiment-group rest) nil (regiment-pace rest) 0f0))
+                (setf (regiment-group rest) nil (regiment-pace rest) 0f0)
+                (set-regiment-gap rest 0f0))
               (setf (battle-groups battle) (remove group (battle-groups battle)))))))))
 
 (defun link-regiments (battle regiments)

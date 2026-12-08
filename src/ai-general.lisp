@@ -100,7 +100,7 @@ ligne, tâche de chaque régiment."))
   "Largeur du front de REGIMENT, en mètres."
   (let* ((formation (regiment-formation regiment))
          (files (formation-files formation (max 1 (regiment-alive regiment)))))
-    (+ 1f0 (* (formation-lateral-spacing formation) (1- files)))))
+    (+ 1f0 (formation-width formation files))))
 
 (defun side-centroid (battle sides)
   "Centre des soldats des régiments en état de combattre des camps SIDES, ou NIL."
