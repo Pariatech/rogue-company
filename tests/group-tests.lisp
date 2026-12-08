@@ -154,3 +154,60 @@ manches de part et d'autre des piques, premiers rangs alignés."
     (rogue-company::unlink-regiments b rs)
     (is (zerop (rogue-company::formation-gap (rogue-company::regiment-formation (second rs))))
         "délié, il referme son front")))
+
+;;; Attaque
+
+(defun attack-battle (enemy &key (distance 140))
+  "Tercio rouge (piques et arquebusiers liés) face à ENEMY, bleu, à DISTANCE à
+l'est, qui ne bouge pas."
+  (let ((b (rogue-company::make-battle :seed 3 :size 400)))
+    (rogue-company::add-regiment b (rogue-company::dotation-stats :pikemen) 225 :side 0 :x 0 :y 0)
+    (rogue-company::add-regiment b (rogue-company::dotation-stats :arquebusiers) 105 :side 0 :x 0 :y 25)
+    (rogue-company::add-regiment b (rogue-company::dotation-stats enemy) 105
+                                 :side 1 :x distance :y 0 :facing pi)
+    (rogue-company::player-order b '(:link (0 1)))
+    (rogue-company::player-order b '(:disposition (0 1) :tercio))
+    (loop repeat 450 do (rogue-company::battle-tick b))
+    b))
+
+(defun centroid-x (b k)
+  (values (rogue-company::regiment-centroid (aref (rogue-company::battle-regiments b) k)
+                                            (rogue-company::battle-soldiers b))))
+
+(test ranged-group-attack-stops-in-range-and-fires
+  "Un clic d'attaque : le Tercio marche, s'arrête à portée de ses arquebuses et
+tire ; il ne va pas au contact."
+  (let ((b (attack-battle :rodeleros :distance 110)))
+    (rogue-company::player-order b '(:attack (0) 2))
+    (let ((start (centroid-x b 0)))
+      (loop repeat 2400 do (rogue-company::battle-tick b))
+      (let ((group (rogue-company::regiment-group (aref (rogue-company::battle-regiments b) 0)))
+            (enemy (aref (rogue-company::battle-regiments b) 2)))
+        (is (> (centroid-x b 0) (+ start 20)) "il a avancé")
+        (is (rogue-company::group-holding-p group) "arrêté à portée")
+        (is (< (rogue-company::regiment-alive enemy) 105) "ses tireurs ont touché")
+        (is (zerop (rogue-company::regiment-engaged (aref (rogue-company::battle-regiments b) 0)))
+            "pas de mêlée")))))
+
+(test melee-group-attack-closes-with-the-wings-alongside
+  "Ctrl + clic : les piques vont au contact, les manches à leur place à côté."
+  (let ((b (attack-battle :rodeleros :distance 60)))
+    (rogue-company::player-order b '(:attack (0 1) 2 :melee))
+    (loop repeat 1200 do (rogue-company::battle-tick b))
+    (let* ((regiments (rogue-company::battle-regiments b))
+           (pikes (aref regiments 0)))
+      (is (eq :attack (first (rogue-company::regiment-orders pikes))))
+      (is (plusp (rogue-company::regiment-engaged pikes)) "les piques se battent")
+      (is (< (abs (- (centroid-x b 0) (centroid-x b 1))) 6)
+          "les arquebusiers ont suivi, à hauteur des piques"))))
+
+(test ctrl-attack-sends-shooters-to-contact
+  "Un régiment de tireurs seul : un clic s'arrête à portée, Ctrl va au contact."
+  (let ((b (rogue-company::make-battle :seed 2)))
+    (rogue-company::add-regiment b (rogue-company::dotation-stats :arquebusiers) 105 :side 0 :x 0 :y 0)
+    (rogue-company::add-regiment b (rogue-company::dotation-stats :pikemen) 225
+                                 :side 1 :x 60 :y 0 :facing pi)
+    (rogue-company::player-order b '(:attack (0) 1 :melee))
+    (is (rogue-company::melee-order-p (aref (rogue-company::battle-regiments b) 0)))
+    (loop repeat 900 do (rogue-company::battle-tick b))
+    (is (> (centroid-x b 0) 30) "il a marché sur l'ennemi")))

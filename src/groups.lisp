@@ -28,6 +28,14 @@
    (disposition :initform :free :accessor group-disposition
                 :documentation "Disposition du groupe : :FREE (les places du lien) ou :TERCIO
 (TERCIO-PLACES), qu'un ordre de marche ou une halte refait.")
+   (orders :initform nil :accessor group-orders
+           :documentation "Attaque du groupe : (:attack cible) à distance, (:attack cible
+:melee) au contact (UPDATE-GROUPS), ou NIL.")
+   (fresh :initform nil :accessor group-fresh-p
+          :documentation "Ordre d'attaque tout juste donné : le groupe se reforme et
+s'engage au prochain tick.")
+   (holding :initform nil :accessor group-holding-p
+            :documentation "Attaque à distance : arrêté, ses tireurs à portée.")
    (link-places :initarg :places :accessor group-link-places
                 :documentation "Places prises au lien, que la disposition :FREE reprend."))
   (:documentation "Régiments liés qui bougent comme un seul corps."))
@@ -317,5 +325,121 @@ groupe dans la direction moyenne de leurs fronts. Renvoie le groupe, ou NIL."
 
 (defun order-unit-move (unit x y facing)
   (if (typep unit 'regiment-group)
-      (order-group-move unit x y facing)
+      (progn (setf (group-orders unit) nil)
+             (order-group-move unit x y facing))
       (order-move unit x y facing)))
+
+;;; Attaque du groupe
+;;;
+;;; À distance (un clic sur l'ennemi, pour un groupe qui a des tireurs) : le
+;;; groupe marche sur l'ennemi jusqu'à ce que ses tireurs l'aient à portée, puis
+;;; s'arrête face à lui ; ses tireurs tirent (sans ordre d'attaque, ils suivent
+;;; leur exercice). Au contact (Ctrl + clic, ou un groupe sans tireurs) : le
+;;; régiment de tête (les piques, à défaut la mêlée à pied) attaque comme un
+;;; régiment seul, et les autres le suivent à leur place, tournés avec lui :
+;;; arrêtés quand il s'arrête au contact, les tireurs des ailes tirent. Un
+;;; régiment en mêlée, ou qui a reçu une autre attaque (riposte), ne suit plus
+;;; jusqu'à ce qu'il en ait fini.
+
+(defun group-shooters (group)
+  (remove-if-not (lambda (r) (and (group-active-p r) (ranged-regiment-p r)))
+                 (group-members group)))
+
+(defun group-attack (group target &optional melee)
+  "Lance GROUP sur le régiment TARGET : à distance s'il a des tireurs, sinon ou
+avec MELEE au contact."
+  (setf (group-orders group) (if (or melee (null (group-shooters group)))
+                                 (list :attack (regiment-index target) :melee)
+                                 (list :attack (regiment-index target)))
+        (group-fresh-p group) t
+        (group-holding-p group) nil))
+
+(defun group-follower-p (regiment)
+  "REGIMENT suit son groupe : il tient, n'est pas en mêlée et n'a pas d'autre
+ordre qu'une marche."
+  (and (group-active-p regiment)
+       (member (first (regiment-orders regiment)) '(nil :move))
+       (not (regiment-in-melee-p regiment))))
+
+(defun steer-group (group x y facing &optional except)
+  "Place les formations des régiments qui suivent GROUP (sauf EXCEPT) autour du
+centre X, Y, front vers FACING, sans les reformer."
+  (setf (group-facing group) (float facing 1f0))
+  (loop for (regiment px py front) in (group-placements group x y facing)
+        when (and (not (eq regiment except)) (group-follower-p regiment))
+          do (let ((formation (regiment-formation regiment)))
+               (setf (formation-x formation) px
+                     (formation-y formation) py
+                     (formation-facing formation) front
+                     (regiment-orders regiment) (list :move px py front)
+                     (regiment-holding-p regiment) nil
+                     (regiment-slots-dirty-p regiment) t))))
+
+(defun group-anchor (group)
+  "Régiment de tête d'une attaque au contact : les piques, à défaut la mêlée à
+pied, à défaut le premier qui tient."
+  (let ((active (remove-if-not #'group-active-p (group-members group))))
+    (or (find :pikes active :key #'regiment-role)
+        (find :foot active :key #'regiment-role)
+        (find :cavalry active :key #'regiment-role)
+        (first active))))
+
+(defun facing-toward (x y tx ty)
+  (float (atan (- ty y) (- tx x)) 1f0))
+
+(defun update-group-melee (group enemy)
+  (let ((anchor (group-anchor group)))
+    (when anchor
+      (unless (or (eq (first (regiment-orders anchor)) :attack)
+                  (regiment-in-melee-p anchor))
+        (order-attack anchor enemy :melee t))
+      (let* ((formation (regiment-formation anchor))
+             (facing (formation-facing formation))
+             (place (nth (position anchor (group-members group)) (group-places group))))
+        (multiple-value-bind (ox oy) (group-point 0f0 0f0 facing place)
+          (steer-group group (- (formation-x formation) ox) (- (formation-y formation) oy)
+                       facing anchor))))))
+
+(defun update-group-ranged (group enemy soldiers)
+  (let* ((shooters (group-shooters group))
+         (range (reduce #'min shooters
+                        :key (lambda (r) (attack-reach (stats-primary (regiment-stats r))))))
+         (gap (reduce #'min shooters :key (lambda (r) (fire-distance r enemy soldiers)))))
+    (multiple-value-bind (cx cy) (group-center group soldiers)
+      (multiple-value-bind (ex ey) (regiment-centroid enemy soldiers)
+        (when cx
+          (let ((toward (facing-toward cx cy ex ey)))
+            (cond ((group-holding-p group)
+                   (if (> gap (* *fire-resume* range))
+                       (setf (group-holding-p group) nil)
+                       ;; Face à l'ennemi, sans bouger son centre.
+                       (when (< (cos (- toward (group-facing group))) *fire-turn-cos*)
+                         (steer-group group cx cy toward))))
+                  ((<= gap (* *fire-distance* range))
+                   (setf (group-holding-p group) t)
+                   (steer-group group cx cy toward))
+                  (t (steer-group group ex ey toward)))))))))
+
+(defun update-groups (battle)
+  "Attaque de chaque groupe, au tick d'un ordre puis tous les *ADVANCE-PERIOD*
+ticks. L'ennemi détruit ou débandé, l'attaque prend fin là où est le groupe."
+  (let ((soldiers (battle-soldiers battle))
+        (period (zerop (mod (battle-tick-count battle) *advance-period*))))
+    (dolist (group (battle-groups battle))
+      (let ((orders (group-orders group)))
+        (when (and orders (or period (group-fresh-p group)))
+          (let ((enemy (aref (battle-regiments battle) (second orders))))
+            (cond ((or (zerop (regiment-alive enemy)) (regiment-routed-p enemy)
+                       (notany #'group-active-p (group-members group)))
+                   (setf (group-orders group) nil))
+                  (t
+                   (when (group-fresh-p group)
+                     ;; Le groupe se reforme à ses places, tourné vers l'ennemi.
+                     (setf (group-fresh-p group) nil)
+                     (multiple-value-bind (cx cy) (group-center group soldiers)
+                       (when cx
+                         (multiple-value-bind (ex ey) (regiment-centroid enemy soldiers)
+                           (order-group-move group cx cy (facing-toward cx cy ex ey))))))
+                   (if (or (eq (third orders) :melee) (null (group-shooters group)))
+                       (update-group-melee group enemy)
+                       (update-group-ranged group enemy soldiers))))))))))

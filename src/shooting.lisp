@@ -313,8 +313,9 @@ l'orientation des deux formations."
   "Engagement d'un régiment de tireurs sous un ordre d'attaque : avance jusqu'à
 portée de tir, puis arrêt face à l'ennemi. Renvoie vrai s'il s'en est chargé,
 NIL pour un régiment de mêlée, ou de tireurs en mêlée, qui se battent à l'épée
-(UPDATE-ENGAGEMENT fait alors le reste)."
-  (when (ranged-regiment-p regiment)
+(UPDATE-ENGAGEMENT fait alors le reste), ou sous un ordre d'attaque de mêlée
+(MELEE-ORDER-P), qui marchent au contact."
+  (when (and (ranged-regiment-p regiment) (not (melee-order-p regiment)))
     (update-countermarch regiment (battle-soldiers battle))
     (when (regiment-in-melee-p regiment)
       ;; Attaqués par un autre régiment que leur cible : ils se tournent contre lui.
@@ -323,7 +324,8 @@ NIL pour un régiment de mêlée, ou de tireurs en mêlée, qui se battent à l'
                    (/= (regiment-index assailant) (second (regiment-orders regiment)))
                    (not (regiment-routed-p assailant)))
           (order-attack regiment assailant)))))
-  (when (and (ranged-regiment-p regiment) (not (regiment-in-melee-p regiment)))
+  (when (and (ranged-regiment-p regiment) (not (melee-order-p regiment))
+             (not (regiment-in-melee-p regiment)))
     (let* ((soldiers (battle-soldiers battle))
            (enemy (aref (battle-regiments battle) (second (regiment-orders regiment))))
            (formation (regiment-formation regiment))

@@ -152,7 +152,8 @@ Renvoie le régiment."
   "Avance BATTLE d'un tick. Les systèmes s'exécutent toujours dans cet ordre,
 et s'ajoutent ici au fil des étapes :
   1. copie des positions courantes dans les positions précédentes, puis
-     ordres des commandants de l'IA (ai.lisp) ;
+     ordres des commandants de l'IA (ai.lisp), puis attaque des groupes de
+     régiments liés (groups.lisp) ;
   2. régiments : reformation après un ordre ou au calme (regiment.lisp),
      posture (repli des tirailleurs, stances.lisp), engagement (avance ou
      arrêt au contact), puis emplacements,
@@ -169,6 +170,8 @@ et s'ajoutent ici au fil des étapes :
     (copy-previous-positions soldiers)
     (dolist (commander (battle-commanders battle))
       (update-commander commander battle))
+    ;; Groupes de régiments liés à l'attaque (groups.lisp).
+    (update-groups battle)
     (loop for regiment across regiments
           do (update-reform regiment soldiers (battle-tick-count battle))
              (update-skirmish battle regiment)

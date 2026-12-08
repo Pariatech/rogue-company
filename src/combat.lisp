@@ -51,15 +51,23 @@ l'ennemi doit traverser la portée sous les coups.")
 
 ;;; Ordres et engagement
 
-(defun order-attack (regiment target &key (reform t))
+(defun order-attack (regiment target &key (reform t) melee)
   "Lance REGIMENT sur le régiment TARGET. Un ordre du joueur (REFORM) le
-reforme ; un changement de cible en combat (riposte, ennemi qu'il combat) non."
-  (setf (regiment-orders regiment) (list :attack (regiment-index target))
+reforme ; un changement de cible en combat (riposte, ennemi qu'il combat) non.
+Des tireurs s'arrêtent à portée de tir (UPDATE-FIRE-POSITION), sauf avec MELEE
+(Ctrl) : ils marchent au contact, l'épée à la main."
+  (setf (regiment-orders regiment) (if melee
+                                       (list :attack (regiment-index target) :melee)
+                                       (list :attack (regiment-index target)))
         (regiment-holding-p regiment) nil
         (regiment-chasing-p regiment) nil
         (regiment-contact-lost regiment) 0)
   (when reform (setf (regiment-reform-pending-p regiment) t))
   regiment)
+
+(defun melee-order-p (regiment)
+  "L'ordre d'attaque de REGIMENT est une attaque de mêlée, même pour des tireurs."
+  (eq (third (regiment-orders regiment)) :melee))
 
 (defun regiment-centroid (regiment soldiers)
   (let ((xs (soldiers-x soldiers)) (ys (soldiers-y soldiers))

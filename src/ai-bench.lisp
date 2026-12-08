@@ -121,8 +121,8 @@ orientations tournés d'un demi-tour autour du centre."
       (ecase kind
         (:move (destructuring-bind (indices x y facing) args
                  (list :move (mapcar #'idx indices) (- x) (- y) (turn facing))))
-        (:attack (destructuring-bind (indices target) args
-                   (list :attack (mapcar #'idx indices) (idx target))))
+        (:attack (destructuring-bind (indices target &rest mode) args
+                   (list* :attack (mapcar #'idx indices) (idx target) mode)))
         (:halt (list :halt (mapcar #'idx (first args))))
         ((:drill :stance) (list kind (idx (first args)) (second args)))
         (:place (destructuring-bind (index x y facing) args
