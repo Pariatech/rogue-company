@@ -584,7 +584,8 @@ régiments qui tiennent, dans le repère du groupe."
   (let* ((key (list (regiment-alive regiment) (round (regiment-morale regiment))
                     (round (* 10 (regiment-disorder regiment)))
                     (shown-orders regiment) (regiment-drill regiment) (regiment-stance regiment)
-                    (and (regiment-group regiment) (group-disposition (regiment-group regiment)))))
+                    (and (regiment-group regiment) (group-disposition (regiment-group regiment)))
+                    (round (* 100 (regiment-support regiment)))))
          (cached (gethash (regiment-index regiment) (command-panel command))))
     (if (and cached (equal (car cached) key))
         (cdr cached)
@@ -596,8 +597,10 @@ régiments qui tiennent, dans le repère du groupe."
                             (or (cdr (assoc (regiment-drill regiment) *drill-names*)) "")
                             (or (cdr (assoc (regiment-stance regiment) *stance-names*)) "")
                             (let ((group (regiment-group regiment)))
-                              (and group (if (eq (group-disposition group) :tercio)
-                                             "Tercio" "lié"))))))
+                              (and group (format nil "~a, soutien ~d %"
+                                                 (if (eq (group-disposition group) :tercio)
+                                                     "Tercio" "lié")
+                                                 (round (* 100 (regiment-support regiment)))))))))
           (setf (gethash (regiment-index regiment) (command-panel command)) (cons key text))
           text))))
 

@@ -79,6 +79,9 @@ basses et arquebuses en joue, même sans ordre d'attaque.")
                 :documentation "Feu par rang : rang qui tire la prochaine salve.")
    (group :initform nil :accessor regiment-group
           :documentation "Groupe de régiments liés auquel il appartient (groups.lisp), ou NIL.")
+   (support :initform 0f0 :accessor regiment-support :type single-float
+            :documentation "Part du moral perdu que lui épargnent ses compagnons de groupe
+en bon ordre (groups.lisp, UPDATE-SUPPORT), de 0 à *GROUP-SUPPORT*.")
    (pace :initform 0f0 :accessor regiment-pace :type single-float
          :documentation "Pas de marche imposé par son groupe, en m/s (celui du plus lent),
 ou 0 : le sien.")

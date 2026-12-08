@@ -211,3 +211,41 @@ tire ; il ne va pas au contact."
     (is (rogue-company::melee-order-p (aref (rogue-company::battle-regiments b) 0)))
     (loop repeat 900 do (rogue-company::battle-tick b))
     (is (> (centroid-x b 0) 30) "il a marché sur l'ennemi")))
+
+;;; Soutien mutuel
+
+(test companions-in-good-order-soften-morale-loss
+  (let* ((b (group-battle))
+         (rs (subseq (regiments b) 0 2)))
+    (rogue-company::link-regiments b rs)
+    (rogue-company::update-support (rogue-company::regiment-group (first rs))
+                                   (rogue-company::battle-soldiers b))
+    (destructuring-bind (pikes shooters) rs
+      (is (near rogue-company::*group-support* (rogue-company::regiment-support pikes) 1f-4))
+      (let ((before (rogue-company::regiment-morale pikes)))
+        (rogue-company::lose-morale pikes 10)
+        (is (near (* 10 (- 1 rogue-company::*group-support*))
+                  (- before (rogue-company::regiment-morale pikes)) 1f-3)))
+      ;; Le compagnon ébranlé ne soutient plus.
+      (setf (rogue-company::regiment-morale shooters) 20.5)
+      (rogue-company::update-support (rogue-company::regiment-group pikes)
+                                     (rogue-company::battle-soldiers b))
+      (is (zerop (rogue-company::regiment-support pikes))))))
+
+(test a-routing-companion-shakes-the-group
+  (let* ((b (group-battle))
+         (rs (subseq (regiments b) 0 2)))
+    (rogue-company::link-regiments b rs)
+    (destructuring-bind (pikes shooters) rs
+      (let ((before (rogue-company::regiment-morale pikes)))
+        (rogue-company::rout b shooters)
+        (is (near rogue-company::*group-rout-shock*
+                  (- before (rogue-company::regiment-morale pikes)) 1f-3)
+            "soutien encore nul : le choc entier")))))
+
+(test unlinked-regiments-lose-full-morale
+  (let* ((b (group-battle))
+         (pikes (first (regiments b)))
+         (before (rogue-company::regiment-morale pikes)))
+    (rogue-company::lose-morale pikes 10)
+    (is (near 10 (- before (rogue-company::regiment-morale pikes)) 1f-4))))

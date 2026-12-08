@@ -223,6 +223,66 @@ places autour d'elles."
                          (nth (position anchor (group-members group)) (group-places group)))
           (order-group-move group (- ax ox) (- ay oy) (group-facing group)))))))
 
+;;; Soutien mutuel
+;;;
+;;; Un régiment dont les compagnons de groupe tiennent en bon ordre près de lui
+;;; perd moins de moral (LOSE-MORALE, morale.lisp) : jusqu'à *GROUP-SUPPORT* de
+;;; moins, selon la part de ses compagnons proches et en bon ordre. Un compagnon
+;;; qui se débande ébranle les autres (*GROUP-ROUT-SHOCK*).
+
+(defparameter *group-support* 0.25f0
+  "Part du moral perdu épargnée à un régiment dont tous les compagnons de groupe
+sont proches et en bon ordre.")
+
+(defparameter *support-distance* 50f0
+  "Distance maximale, de centre à centre, en mètres, d'un compagnon qui soutient.")
+
+(defparameter *support-morale* 0.5f0
+  "Un compagnon soutient tant que son moral dépasse cette part de son moral de départ.")
+
+(defparameter *group-rout-shock* 5f0
+  "Moral perdu par chaque régiment d'un groupe quand un compagnon se débande.
+Mesuré (piques et arquebusiers en Tercio, chacun chargé par des rodeleros, 12
+graines) : 10 victoires du Tercio lié sur 12 à 5 (et à 0), 3 à 10, contre 7
+non lié.")
+
+(defun good-order-p (regiment)
+  (and (group-active-p regiment)
+       (> (regiment-morale regiment)
+          (* *support-morale* (stats-morale (regiment-stats regiment))))))
+
+(defun update-support (group soldiers)
+  "Soutien de chaque régiment du groupe (REGIMENT-SUPPORT) : *GROUP-SUPPORT* ×
+la part de ses compagnons vivants qui sont en bon ordre et à moins de
+*SUPPORT-DISTANCE*."
+  (let* ((members (group-members group))
+         (centers (mapcar (lambda (r) (multiple-value-list (regiment-centroid r soldiers)))
+                          members))
+         (limit (* *support-distance* *support-distance*)))
+    (loop for regiment in members
+          for (x y) in centers
+          do (let ((companions 0) (supporting 0))
+               (loop for other in members
+                     for (ox oy) in centers
+                     unless (or (eq other regiment) (zerop (regiment-alive other)))
+                       do (incf companions)
+                          (when (and (good-order-p other)
+                                     (<= (+ (expt (- ox x) 2) (expt (- oy y) 2)) limit))
+                            (incf supporting)))
+               (setf (regiment-support regiment)
+                     (if (plusp companions)
+                         (* *group-support* (/ (float supporting 1f0) companions))
+                         0f0))))))
+
+(defun group-rout-shock (regiment)
+  "REGIMENT vient de se débander : ses compagnons de groupe perdent
+*GROUP-ROUT-SHOCK* de moral (moins leur soutien)."
+  (let ((group (regiment-group regiment)))
+    (when group
+      (dolist (other (group-members group))
+        (when (and (not (eq other regiment)) (group-active-p other))
+          (lose-morale other *group-rout-shock*))))))
+
 ;;; Lier et délier
 
 (defun group-pace (regiments)
@@ -247,13 +307,15 @@ défait."
                 (group-link-places group) (append (subseq (group-link-places group) 0 k)
                                                   (nthcdr (1+ k) (group-link-places group)))
                 (regiment-group regiment) nil
-                (regiment-pace regiment) 0f0)
+                (regiment-pace regiment) 0f0
+                (regiment-support regiment) 0f0)
           (set-regiment-gap regiment 0f0))
         (if (rest (group-members group))
             (refresh-group-pace group)
             (progn
               (dolist (rest (group-members group))
-                (setf (regiment-group rest) nil (regiment-pace rest) 0f0)
+                (setf (regiment-group rest) nil (regiment-pace rest) 0f0
+                      (regiment-support rest) 0f0)
                 (set-regiment-gap rest 0f0))
               (setf (battle-groups battle) (remove group (battle-groups battle)))))))))
 
@@ -421,11 +483,12 @@ pied, à défaut le premier qui tient."
                   (t (steer-group group ex ey toward)))))))))
 
 (defun update-groups (battle)
-  "Attaque de chaque groupe, au tick d'un ordre puis tous les *ADVANCE-PERIOD*
-ticks. L'ennemi détruit ou débandé, l'attaque prend fin là où est le groupe."
+  "Soutien mutuel et attaque de chaque groupe, au tick d'un ordre (l'attaque)
+puis tous les *ADVANCE-PERIOD* ticks. L'ennemi détruit ou débandé, l'attaque prend fin là où est le groupe."
   (let ((soldiers (battle-soldiers battle))
         (period (zerop (mod (battle-tick-count battle) *advance-period*))))
     (dolist (group (battle-groups battle))
+      (when period (update-support group soldiers))
       (let ((orders (group-orders group)))
         (when (and orders (or period (group-fresh-p group)))
           (let ((enemy (aref (battle-regiments battle) (second orders))))
