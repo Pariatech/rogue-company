@@ -275,3 +275,31 @@ une garde à portée de l'appel attaque la cavalerie."
     (rogue-company::order-attack pikes lancers)
     (rogue-company::drop-lost-target battle pikes)
     (is (eq :move (first (rogue-company::regiment-orders pikes))))))
+
+(test tercios-link-pikes-and-shooters
+  "Avec *AI-USE-TERCIO*, chaque régiment de piques de l'IA prend ses tireurs en
+Tercio : ils deviennent ses manches, et le Tercio avance d'un bloc."
+  (let ((b (rogue-company::make-ai-battle :settings '((1 rogue-company::*ai-use-tercio* t)))))
+    (run-ticks b 30)
+    (let ((blue (remove-if-not (lambda (r) (= 1 (rogue-company::regiment-side r))) (regiments b))))
+      (dolist (r blue)
+        (case (rogue-company::regiment-role r)
+          (:shooters
+           (is (eq :sleeve (task-of b r)) "~a" (rogue-company::regiment-name r))
+           (let ((group (rogue-company::regiment-group r)))
+             (is (and group (eq :tercio (rogue-company::group-disposition group))))
+             (is (find :pikes (rogue-company::group-members group) :key #'rogue-company::regiment-role))))
+          (:pikes (is (eq :line (task-of b r))))))
+      ;; Le Tercio avance d'un bloc : ses manches restent à hauteur de ses piques.
+      (run-ticks b (* 30 40))
+      (dolist (r blue)
+        (when (and (eq :shooters (rogue-company::regiment-role r))
+                   (rogue-company::fighting-p r)
+                   (rogue-company::regiment-group r))
+          (let* ((group (rogue-company::regiment-group r))
+                 (pikes (find :pikes (rogue-company::group-members group)
+                              :key #'rogue-company::regiment-role)))
+            (is (< (abs (- (centroid-x b (rogue-company::regiment-index r))
+                           (centroid-x b (rogue-company::regiment-index pikes))))
+                   8)
+                "~a à hauteur de ses piques" (rogue-company::regiment-name r))))))))

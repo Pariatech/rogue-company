@@ -107,7 +107,7 @@ manches de part et d'autre des piques, premiers rangs alignés."
   (let* ((b (group-battle))
          (rs (subseq (regiments b) 0 2))
          (group (rogue-company::link-regiments b rs)))
-    (is (equal '(:free :tercio) (rogue-company::disposition-choices group)))
+    (is (equal '(:free :tercio :shelter) (rogue-company::disposition-choices group)))
     (rogue-company::player-order b '(:disposition (0 1) :tercio))
     (loop repeat 900 do (rogue-company::battle-tick b))
     (destructuring-bind (pikes shooters) rs
@@ -249,3 +249,28 @@ tire ; il ne va pas au contact."
          (before (rogue-company::regiment-morale pikes)))
     (rogue-company::lose-morale pikes 10)
     (is (near 10 (- before (rogue-company::regiment-morale pikes)) 1f-4))))
+
+(test shelter-puts-the-shooters-behind-the-pikes
+  "Abri : les tireurs derrière les piques, manches refermées ; deux régiments de
+tireurs, un de chaque côté de l'axe."
+  (let* ((b (group-battle)))
+    (rogue-company::add-regiment b (rogue-company::dotation-stats :arquebusiers) 105 :side 0 :x 0 :y -25)
+    (let* ((regiments (rogue-company::battle-regiments b))
+           (rs (list (aref regiments 0) (aref regiments 1) (aref regiments 3)))
+           (group (rogue-company::link-regiments b rs))
+           (soldiers (rogue-company::battle-soldiers b)))
+      (rogue-company::set-group-disposition group :shelter soldiers)
+      (destructuring-bind (p1 p2 p3) (rogue-company::group-places group)
+        (let ((pike-rear (- (car p1) (rogue-company::dense-half-depth (first rs)))))
+          (is (< (car p2) pike-rear) "derrière les piques")
+          (is (< (car p3) pike-rear))
+          (is (< (* (cdr p2) (cdr p3)) 0) "un de chaque côté")
+          (is (< (abs (cdr p2)) 8) "dans l'ombre des piques"))))
+    ;; Un seul régiment de tireurs : au milieu, manches refermées.
+    (let* ((b (group-battle))
+           (rs (subseq (regiments b) 0 2))
+           (group (rogue-company::link-regiments b rs)))
+      (rogue-company::set-group-disposition group :tercio (rogue-company::battle-soldiers b))
+      (rogue-company::set-group-disposition group :shelter (rogue-company::battle-soldiers b))
+      (is (zerop (rogue-company::formation-gap (rogue-company::regiment-formation (second rs)))))
+      (is (near 0 (cdr (second (rogue-company::group-places group))) 0.01)))))

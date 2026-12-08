@@ -170,12 +170,20 @@ pas redonné.")
 ;;; Ordres
 
 (defun ai-move (regiment x y facing)
-  "Envoie REGIMENT en X, Y, front vers FACING, sauf s'il y est déjà envoyé."
-  (let ((orders (regiment-orders regiment)))
+  "Envoie REGIMENT en X, Y, front vers FACING, sauf s'il y est déjà envoyé. Lié
+(un Tercio), il y va avec tout son groupe, à sa place dans le groupe."
+  (let ((orders (regiment-orders regiment))
+        (group (regiment-group regiment)))
     (unless (and (eq (first orders) :move)
+                 (null (and group (group-orders group)))
                  (< (+ (abs (- (second orders) x)) (abs (- (third orders) y))) *ai-move-slack*)
                  (< (abs (wrap-angle (- (fourth orders) facing))) 0.1f0))
-      (order-move regiment x y facing))))
+      (if group
+          (multiple-value-bind (ox oy)
+              (group-point 0f0 0f0 facing (nth (position regiment (group-members group))
+                                               (group-places group)))
+            (order-unit-move group (- x ox) (- y oy) facing))
+          (order-move regiment x y facing)))))
 
 (defun target-of (battle regiment)
   "Le régiment qu'attaque REGIMENT, ou NIL."
@@ -208,10 +216,21 @@ le rattraper (CATCHABLE-P) ; sinon NIL, et sa tâche le rappelle."
     (and target (catchable-p regiment target) target)))
 
 (defun ai-attack (commander battle regiment enemy)
-  "Lance REGIMENT sur ENEMY, sauf s'il l'attaque déjà."
-  (unless (eq enemy (target-of battle regiment))
-    (order-attack regiment enemy)
-    (incf (gethash (regiment-index regiment) (commander-attack-orders commander) 0))))
+  "Lance REGIMENT sur ENEMY, sauf s'il l'attaque déjà. Lié, c'est tout son
+groupe qui attaque (GROUP-ATTACK) : à distance contre des tireurs (il s'arrête
+et rend le feu), au contact sinon."
+  (let* ((group (regiment-group regiment))
+         (melee (not (eq (regiment-role enemy) :shooters)))
+         (wanted (if melee
+                     (list :attack (regiment-index enemy) :melee)
+                     (list :attack (regiment-index enemy)))))
+    (unless (if group
+                (equal (group-orders group) wanted)
+                (eq enemy (target-of battle regiment)))
+      (if group
+          (group-attack group enemy melee)
+          (order-attack regiment enemy))
+      (incf (gethash (regiment-index regiment) (commander-attack-orders commander) 0)))))
 
 ;;; Places
 
@@ -287,20 +306,25 @@ latéral compté *AI-LATERAL-WEIGHT* fois, à moins de *AI-ENGAGE-REACH* ; ou NI
              (plan-tasks plan))
     found))
 
+(defun plan-shooters (plan battle)
+  "Tireurs de l'écran et des manches des Tercios."
+  (append (plan-regiments plan battle :screen) (plan-regiments plan battle :sleeve)))
+
 (defun screen-in-range-p (plan battle side)
-  "Vrai si un régiment de l'écran a un ennemi à portée de tir."
+  "Vrai si un régiment de l'écran, ou la manche d'un Tercio, a un ennemi à
+portée de tir."
   (let ((enemies (plan-enemies battle side)))
     (some (lambda (regiment)
             (let ((reach (* *ai-skirmish-range* (attack-reach (stats-primary (regiment-stats regiment))))))
               (some (lambda (enemy) (<= (box-gap regiment enemy) reach)) enemies)))
-          (plan-regiments plan battle :screen))))
+          (plan-shooters plan battle))))
 
 (defun skirmish-over-p (plan battle)
   "Vrai quand l'escarmouche a assez duré (*AI-SKIRMISH-SECONDS*), ou qu'il n'y a
 plus de tireurs."
   (or (>= (/ (- (battle-tick-count battle) (plan-skirmish-tick plan)) +ticks-per-second+)
           *ai-skirmish-seconds*)
-      (null (plan-regiments plan battle :screen))))
+      (null (plan-shooters plan battle))))
 
 (defun line-at-places-p (plan battle)
   "Vrai si tous les régiments libres de la ligne sont à leur place."

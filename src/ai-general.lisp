@@ -20,6 +20,10 @@
 ;;; - :GUARD : la mêlée à pied la plus à gauche et la plus à droite, au bout de
 ;;;   la ligne, un peu en retrait ;
 ;;; - :RESERVE : la mêlée à pied qui reste, derrière le centre ;
+;;; - :SLEEVE (avec *AI-USE-TERCIO*) : les tireurs liés à un régiment de piques
+;;;   de la ligne, au plus *AI-SLEEVES-PER-PIKE* par piques, en Tercio
+;;;   (groups.lisp) : ils n'ont pas de tâche à eux, leur groupe les porte, et la
+;;;   ligne compte le Tercio entier pour sa largeur (AI-FORM-TERCIOS) ;
 ;;; - :WING : la cavalerie, sur l'aile de son côté, au-delà des gardes
 ;;;   (*AI-WING-OFFSET*), un peu en retrait ; elle attend une occasion
 ;;;   (ai-tasks.lisp). Sans *AI-USE-WINGS*, :FREE : le choix glouton (ai.lisp).
@@ -47,6 +51,17 @@ distance reprend son avance.")
 mètres : la place des gardes, et de l'air.")
 
 (defparameter *ai-wing-setback* 15f0 "Retrait de la cavalerie derrière la ligne, en mètres.")
+
+(defparameter *ai-use-tercio* nil
+  "Vrai : le général lie chaque régiment de piques de la ligne aux tireurs les
+plus proches en Tercio (AI-FORM-TERCIOS) au lieu de les mettre en écran.")
+
+(defparameter *ai-tercio-shelter* nil
+  "Vrai : à l'assaut, les manches des Tercios de l'IA se rangent derrière leurs
+piques (GROUP-SHELTER-P).")
+
+(defparameter *ai-sleeves-per-pike* 2
+  "Régiments de tireurs qu'un régiment de piques prend au plus en Tercio.")
 
 (defclass ai-plan ()
   ((origin-x :initarg :origin-x :accessor plan-origin-x :type single-float)
@@ -139,6 +154,67 @@ ligne, tâche de chaque régiment."))
   (let ((plan (commander-plan commander)))
     (or (not *ai-use-plan*) (null plan) (eq :free (task-kind plan regiment)))))
 
+(defun regiment-distance (a b soldiers)
+  (multiple-value-bind (ax ay) (regiment-centroid a soldiers)
+    (multiple-value-bind (bx by) (regiment-centroid b soldiers)
+      (sqrt (+ (expt (- ax bx) 2) (expt (- ay by) 2))))))
+
+(defun ai-form-tercios (battle side line shooters)
+  "Lie chaque régiment de piques de LINE à ses tireurs en Tercio et renvoie les
+tireurs ainsi liés, alist tireurs -> piques. Un tireur garde ses piques tant
+qu'elles sont dans la ligne ; les autres vont aux piques les plus proches qui en
+ont moins de *AI-SLEEVES-PER-PIKE* (à défaut les plus proches). Un groupe se
+refait quand ce qui en tient change, jamais tant qu'un de ses régiments se bat.
+Les groupes du camp sans piques de la ligne se défont."
+  (let ((soldiers (battle-soldiers battle))
+        (assignment '()))
+    (dolist (group (copy-list (battle-groups battle)))
+      (let ((members (group-members group)))
+        (when (and (= (regiment-side (first members)) side)
+                   (notany (lambda (r) (member r line)) members))
+          (unlink-regiments battle members))))
+    (when line
+      (let ((loose '()))
+        (dolist (regiment shooters)
+          (let* ((group (regiment-group regiment))
+                 (pike (and group (find-if (lambda (r) (member r line)) (group-members group)))))
+            (if pike
+                (push (cons regiment pike) assignment)
+                (push regiment loose))))
+        (dolist (regiment (nreverse loose))
+          (let* ((by-distance (sort (copy-list line) #'<
+                                    :key (lambda (p) (regiment-distance regiment p soldiers))))
+                 (pike (or (find-if (lambda (p) (< (count p assignment :key #'cdr)
+                                                   *ai-sleeves-per-pike*))
+                                    by-distance)
+                           (first by-distance))))
+            (push (cons regiment pike) assignment))))
+      (dolist (pike line)
+        (let* ((wanted (cons pike (mapcar #'car (remove pike assignment :key #'cdr :test-not #'eq))))
+               (group (regiment-group pike))
+               (standing (and group (remove-if-not #'fighting-p (group-members group)))))
+          (unless (or (and (null (rest wanted)) (null group))
+                      (and group (null (set-exclusive-or standing wanted))))
+            (when (every #'ai-free-p wanted)
+              (let ((new (link-regiments battle wanted)))
+                (when new
+                  (setf (group-shelter-p new) *ai-tercio-shelter*)
+                  (set-group-disposition new :tercio soldiers))))))))
+    ;; Seuls comptent les tireurs vraiment liés à leurs piques.
+    (remove-if-not (lambda (entry) (eq (regiment-group (car entry)) (regiment-group (cdr entry))))
+                   assignment)))
+
+(defun line-extent (regiment)
+  "(values gauche droite) de la place de ligne de REGIMENT autour de son centre
+: son front, ou celui de tout son Tercio."
+  (let ((group (regiment-group regiment)))
+    (if group
+        (multiple-value-bind (left right) (group-lateral-extent group)
+          (let ((own (cdr (nth (position regiment (group-members group)) (group-places group)))))
+            (values (- left own) (- right own))))
+        (let ((half (* 0.5f0 (regiment-frontage regiment))))
+          (values (- half) half)))))
+
 (defun make-groups (plan battle side)
   "Répartit les régiments en état de combattre du camp SIDE entre les tâches."
   (let* ((soldiers (battle-soldiers battle))
@@ -154,7 +230,10 @@ ligne, tâche de chaque régiment."))
          (shooters (remove-if-not (lambda (r) (eq (regiment-role r) :shooters)) mine))
          (line (funcall by-lateral (if pikes pikes foot)))
          (others (funcall by-lateral (if pikes foot nil)))
-         (widths (mapcar #'regiment-frontage line))
+         (sleeves (and *ai-use-tercio* pikes (ai-form-tercios battle side line shooters)))
+         (shooters (remove-if (lambda (r) (assoc r sleeves)) shooters))
+         (extents (mapcar (lambda (r) (multiple-value-list (line-extent r))) line))
+         (widths (mapcar (lambda (e) (- (second e) (first e))) extents))
          (total (+ (reduce #'+ widths) (* *ai-line-gap* (max 0 (1- (length line))))))
          (left-edge (- (/ total 2)))
          (slots '()))
@@ -162,7 +241,8 @@ ligne, tâche de chaque régiment."))
     (let ((edge left-edge))
       (loop for regiment in line
             for width in widths
-            do (let ((lateral (+ edge (/ width 2))))
+            for (left) in extents
+            do (let ((lateral (- edge left)))
                  (setf (gethash (regiment-index regiment) tasks) (list :kind :line :lateral lateral))
                  (push lateral slots)
                  (setf edge (+ edge width *ai-line-gap*)))))
@@ -175,6 +255,10 @@ ligne, tâche de chaque régiment."))
                         :lateral (first (sort (copy-list slots) #'<
                                               :key (lambda (slot) (abs (- slot lateral))))))
                   (list :kind :free)))))
+    ;; Les manches des Tercios : leur groupe les porte.
+    (loop for (regiment . pike) in sleeves
+          do (setf (gethash (regiment-index regiment) tasks)
+                   (list :kind :sleeve :anchor (regiment-index pike))))
     ;; Gardes aux bouts de la ligne, réserve derrière le centre.
     (when others
       (let ((left (first others))

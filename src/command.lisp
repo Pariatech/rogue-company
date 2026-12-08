@@ -598,8 +598,9 @@ régiments qui tiennent, dans le repère du groupe."
                             (or (cdr (assoc (regiment-stance regiment) *stance-names*)) "")
                             (let ((group (regiment-group regiment)))
                               (and group (format nil "~a, soutien ~d %"
-                                                 (if (eq (group-disposition group) :tercio)
-                                                     "Tercio" "lié")
+                                                 (case (group-disposition group)
+                                                   (:tercio "Tercio") (:shelter "abri")
+                                                   (t "lié"))
                                                  (round (* 100 (regiment-support regiment)))))))))
           (setf (gethash (regiment-index regiment) (command-panel command)) (cons key text))
           text))))

@@ -10,11 +10,11 @@
 
 (defparameter *ai-task-colors*
   '((:line 120 200 255 190) (:screen 120 230 160 190) (:guard 235 200 90 190)
-    (:reserve 200 140 235 190) (:wing 240 130 110 190) (:free 170 170 170 160))
+    (:reserve 200 140 235 190) (:wing 240 130 110 190) (:sleeve 150 230 210 190) (:free 170 170 170 160))
   "Couleur de chaque tâche, en r g b a.")
 
 (defparameter *ai-task-names*
-  '((:line . "ligne") (:screen . "écran") (:guard . "garde") (:reserve . "réserve") (:wing . "aile") (:free . "libre"))
+  '((:line . "ligne") (:screen . "écran") (:guard . "garde") (:reserve . "réserve") (:wing . "aile") (:sleeve . "manche") (:free . "libre"))
   "Nom affiché de chaque tâche.")
 
 (defparameter *ai-phase-names*

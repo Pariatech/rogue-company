@@ -12,7 +12,8 @@
 ;;; Les places sont prises là où sont les régiments au moment du lien, et
 ;;; relatives à leur centre commun (disposition :FREE) ; la disposition :TERCIO
 ;;; (G) les pose : les piques au centre, les tireurs sur les ailes, alignés sur
-;;; leur front, le reste derrière (TERCIO-PLACES). Un seul régiment de tireurs se
+;;; leur front, le reste derrière (TERCIO-PLACES) ; la disposition :SHELTER
+;;; (Abri, G encore) met les tireurs derrière les piques (SHELTER-PLACES). Un seul régiment de tireurs se
 ;;; divise en deux manches par un écart au milieu de son front (FORMATION-GAP),
 ;;; où se tiennent les piques. Un régiment mort ou débandé reste dans son groupe, sans
 ;;; compter : le centre du groupe se déduit de ceux qui tiennent.
@@ -34,6 +35,10 @@
    (fresh :initform nil :accessor group-fresh-p
           :documentation "Ordre d'attaque tout juste donné : le groupe se reforme et
 s'engage au prochain tick.")
+   (shelter :initform nil :accessor group-shelter-p
+            :documentation "Vrai : à l'attaque au contact, ses tireurs se rangent derrière
+le régiment de tête au lieu de garder leur place (SHELTER-PLACE). L'IA le
+règle (*AI-TERCIO-SHELTER*).")
    (holding :initform nil :accessor group-holding-p
             :documentation "Attaque à distance : arrêté, ses tireurs à portée.")
    (link-places :initarg :places :accessor group-link-places
@@ -107,7 +112,7 @@ fronts compris (REGIMENT-FRONT-WIDTH)."
 (defparameter *tercio-gap* 2f0
   "Intervalle, en mètres, entre deux régiments d'un Tercio.")
 
-(defun regiment-half-depth (regiment)
+(defun dense-half-depth (regiment)
   "Demi-profondeur de REGIMENT reformé en rangs pleins, de centre à centre des
 rangs extrêmes, en mètres."
   (let* ((formation (regiment-formation regiment))
@@ -128,7 +133,7 @@ leurs premiers rangs alignés à FRONT (en avant) : alist régiment -> place."
          (offset (* -0.5f0 total)))
     (loop for regiment in regiments
           for width in widths
-          collect (cons regiment (cons (- front (regiment-half-depth regiment))
+          collect (cons regiment (cons (- front (dense-half-depth regiment))
                                        (+ offset (* 0.5f0 width))))
           do (incf offset (+ width *tercio-gap*)))))
 
@@ -152,7 +157,7 @@ autres derrière les piques."
           (loop for regiment in shooters
                 for k from 0
                 for width = (regiment-front-width regiment)
-                for forward = (- (regiment-half-depth regiment))
+                for forward = (- (dense-half-depth regiment))
                 do (if (evenp k)
                        (progn (push (cons regiment (cons forward (- (+ left *tercio-gap* (* 0.5f0 width)))))
                                     places)
@@ -171,11 +176,39 @@ autres derrière les piques."
                (gap (max 0f0 (- (+ (* 2f0 half-line) (* 2f0 *tercio-gap*)) spacing)))
                (shift (* spacing (- (* 0.5f0 files) (floor files 2)))))
           (push (cons regiment gap) gaps)
-          (push (cons regiment (cons (- (regiment-half-depth regiment)) shift)) places)))
+          (push (cons regiment (cons (- (dense-half-depth regiment)) shift)) places)))
     (when others
-      (let ((rear (- (* 2f0 (reduce #'max pikes :key #'regiment-half-depth)))))
+      (let ((rear (- (* 2f0 (reduce #'max pikes :key #'dense-half-depth)))))
         (setf places (append places (row-places others (- rear *tercio-gap* 0.5f0))))))
     (values places gaps)))
+
+(defparameter *shelter-gap* 12f0
+  "Intervalle, en mètres, entre le dernier rang des piques et les tireurs à
+l'abri (SHELTER-PLACES) : assez pour que l'ennemi au contact des piques ne les
+atteigne pas. Mesuré (Tercios de l'IA à l'abri à l'assaut contre l'IA sans,
+8 graines) : 4 victoires sur 16 à 2 m, 6 à 8 m, 10 à 12 m, 7 à 16 m, 10 à 20 m ;
+à 12 m, 7 sur 16 sur 8 autres graines.")
+
+(defun shelter-places (places)
+  "PLACES (alist régiment -> place, disposition Tercio) avec les tireurs à l'abri
+: derrière tout le reste, du côté de leur aile (un seul régiment de tireurs,
+manches refermées, au milieu), à un quart du front des piques de l'axe ; deux
+du même côté l'un derrière l'autre."
+  (let* ((shooters (remove-if-not (lambda (e) (ranged-regiment-p (car e))) places))
+         (rest (set-difference places shooters))
+         (pikes (remove-if-not (lambda (e) (eq (regiment-role (car e)) :pikes)) rest))
+         (quarter (* 0.25f0 (- (reduce #'max pikes :key (lambda (e) (+ (cddr e) (* 0.5f0 (regiment-front-width (car e))))))
+                               (reduce #'min pikes :key (lambda (e) (- (cddr e) (* 0.5f0 (regiment-front-width (car e)))))))))
+         (rear (- (reduce #'min rest :key (lambda (e) (- (cadr e) (dense-half-depth (car e)))))
+                  *shelter-gap*))
+         (backs (list (cons -1 rear) (cons 0 rear) (cons 1 rear))))
+    (append rest
+            (loop for (regiment . place) in shooters
+                  for side = (if (rest shooters) (if (minusp (cdr place)) -1 1) 0)
+                  for back = (cdr (assoc side backs))
+                  for half = (dense-half-depth regiment)
+                  collect (cons regiment (cons (- back half 0.5f0) (* side quarter)))
+                  do (setf (cdr (assoc side backs)) (- back (* 2f0 half) 1f0 *tercio-gap*))))))
 
 (defun set-regiment-gap (regiment gap)
   (let ((formation (regiment-formation regiment)))
@@ -187,8 +220,11 @@ autres derrière les piques."
 (defun layout-group (group)
   "Refait les places du groupe selon sa disposition, et l'écart du front de
 chacun de ses régiments."
-  (if (and (eq (group-disposition group) :tercio) (tercio-possible-p group))
+  (if (and (member (group-disposition group) '(:tercio :shelter)) (tercio-possible-p group))
       (multiple-value-bind (places gaps) (tercio-places group)
+        ;; Abri : les tireurs derrière les piques, manches refermées.
+        (when (eq (group-disposition group) :shelter)
+          (setf places (shelter-places places) gaps '()))
         (setf (group-places group)
               (loop for regiment in (group-members group)
                     for old in (group-places group)
@@ -201,7 +237,9 @@ chacun de ses régiments."
           (set-regiment-gap regiment 0f0)))))
 
 (defun disposition-choices (group)
-  (if (tercio-possible-p group) '(:free :tercio) '(:free)))
+  "Dispositions de GROUP, dans l'ordre de G : lié, Tercio, Abri (les tireurs
+derrière les piques)."
+  (if (tercio-possible-p group) '(:free :tercio :shelter) '(:free)))
 
 (defun next-disposition (group)
   (let ((choices (disposition-choices group)))
@@ -459,8 +497,23 @@ pied, à défaut le premier qui tient."
              (facing (formation-facing formation))
              (place (nth (position anchor (group-members group)) (group-places group))))
         (multiple-value-bind (ox oy) (group-point 0f0 0f0 facing place)
-          (steer-group group (- (formation-x formation) ox) (- (formation-y formation) oy)
-                       facing anchor))))))
+          (let ((cx (- (formation-x formation) ox)) (cy (- (formation-y formation) oy)))
+            (steer-group group cx cy facing anchor)
+            (when (and (group-shelter-p group) (eq (group-disposition group) :tercio)
+                       (eq (regiment-role anchor) :pikes))
+              ;; Les tireurs à l'abri derrière les piques (SHELTER-PLACES),
+              ;; leurs manches refermées.
+              (dolist (entry (shelter-places
+                              (loop for r in (group-members group)
+                                    for p in (group-places group)
+                                    when (group-active-p r) collect (cons r p))))
+                (when (and (ranged-regiment-p (car entry)) (group-follower-p (car entry)))
+                  (set-regiment-gap (car entry) 0f0)
+                  (multiple-value-bind (px py) (group-point cx cy facing (cdr entry))
+                    (let ((f (regiment-formation (car entry))))
+                      (setf (formation-x f) px (formation-y f) py (formation-facing f) facing
+                            (regiment-orders (car entry)) (list :move px py facing)
+                            (regiment-slots-dirty-p (car entry)) t))))))))))))
 
 (defun update-group-ranged (group enemy soldiers)
   (let* ((shooters (group-shooters group))
