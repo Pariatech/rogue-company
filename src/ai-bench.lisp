@@ -84,7 +84,11 @@ ses régiments ne sont pas débandés."
                          (not (regiment-routed-p (aref regiments k))))))
       (destructuring-bind (kind &rest args) spec
         (case kind
-          ((:move :halt) (every #'fit (first args)))
+          ((:move :line :halt :link) (every #'fit (first args)))
+          (:unlink t)
+          ;; Une disposition s'applique au groupe du premier régiment, s'il en a un.
+          (:disposition (and (fit (first (first args)))
+                             (regiment-group (aref regiments (first (first args))))))
           (:attack (and (every #'fit (first args)) (alive (second args))))
           ((:drill :stance :place) (fit (first args)))
           (t nil))))))
@@ -119,8 +123,10 @@ orientations tournés d'un demi-tour autour du centre."
          (turn (facing) (and facing (float (+ facing pi) 1f0))))
     (destructuring-bind (kind &rest args) spec
       (ecase kind
-        (:move (destructuring-bind (indices x y facing) args
-                 (list :move (mapcar #'idx indices) (- x) (- y) (turn facing))))
+        ((:move :line) (destructuring-bind (indices x y facing) args
+                         (list kind (mapcar #'idx indices) (- x) (- y) (turn facing))))
+        ((:link :unlink) (list kind (mapcar #'idx (first args))))
+        (:disposition (list :disposition (mapcar #'idx (first args)) (second args)))
         (:attack (destructuring-bind (indices target &rest mode) args
                    (list* :attack (mapcar #'idx indices) (idx target) mode)))
         (:halt (list :halt (mapcar #'idx (first args))))

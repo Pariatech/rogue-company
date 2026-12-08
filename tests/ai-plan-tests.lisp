@@ -13,14 +13,15 @@
   (rogue-company::task-kind (ai-plan-of battle) regiment))
 
 (test groups-follow-the-roles
-  "Bataille contre l'IA : piques en ligne, tireurs en écran, rodeleros et
-espadonniers aux flancs, hallebardiers en réserve, cavalerie aux ailes."
+  "Bataille contre l'IA : piques en ligne, tireurs en manches de leurs Tercios
+(*AI-USE-TERCIO*), rodeleros et espadonniers aux flancs, hallebardiers en
+réserve, cavalerie aux ailes."
   (let ((b (rogue-company::make-ai-battle)))
     (run-ticks b 30)
     (dolist (r (regiments b))
       (when (= 1 (rogue-company::regiment-side r))
         (is (eq (ecase (rogue-company::regiment-role r)
-                  (:pikes :line) (:shooters :screen) (:cavalry :wing)
+                  (:pikes :line) (:shooters :sleeve) (:cavalry :wing)
                   (:foot (if (eq :halberd (getf (rogue-company::stats-loadout
                                                  (rogue-company::regiment-stats r))
                                                 :main))
@@ -210,8 +211,10 @@ leur portée."
 
 (test guards-answer-the-shooters-call
   "Des tireurs de l'écran que de la cavalerie ennemie charge appellent à l'aide ;
-une garde à portée de l'appel attaque la cavalerie."
-  (let* ((b (ai-battle '(0 :light-cavalry 60 -20 30 0)
+une garde à portée de l'appel attaque la cavalerie. Sans Tercio : liés, les
+tireurs ne sont plus un écran."
+  (let* ((rogue-company::*ai-use-tercio* nil)
+         (b (ai-battle '(0 :light-cavalry 60 -20 30 0)
                        '(1 :pikemen 225 60 0 180) '(1 :arquebusiers 105 40 0 180)
                        '(1 :rodeleros 105 62 -30 180) '(1 :halberdiers 105 62 30 180)))
          (cavalry (nth-regiment b 0))

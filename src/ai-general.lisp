@@ -52,11 +52,14 @@ mètres : la place des gardes, et de l'air.")
 
 (defparameter *ai-wing-setback* 15f0 "Retrait de la cavalerie derrière la ligne, en mètres.")
 
-(defparameter *ai-use-tercio* nil
+(defparameter *ai-use-tercio* t
   "Vrai : le général lie chaque régiment de piques de la ligne aux tireurs les
-plus proches en Tercio (AI-FORM-TERCIOS) au lieu de les mettre en écran.")
+plus proches en Tercio (AI-FORM-TERCIOS) au lieu de les mettre en écran.
+Mesuré, avec *AI-TERCIO-SHELTER* : contre l'IA sans Tercio 17 victoires sur 32 ;
+contre joueur-1 et joueur-2, 11 sur 16 (10 sans Tercio) ; contre joueur-3, une
+bataille au Tercio, 15 sur 16 (10 sans).")
 
-(defparameter *ai-tercio-shelter* nil
+(defparameter *ai-tercio-shelter* t
   "Vrai : à l'assaut, les manches des Tercios de l'IA se rangent derrière leurs
 piques (GROUP-SHELTER-P).")
 
