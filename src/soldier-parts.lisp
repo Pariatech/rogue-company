@@ -192,14 +192,31 @@ soldats gardent toute la profondeur : leur pointe doit atteindre l'ennemi.")
   "Marge hors écran, en mètres, sous laquelle un soldat se dessine encore : une
 pique croisée dépasse de lui.")
 
-(defun bearer-pole-top (x y facing zoom)
-  "Sommet de la hampe d'un porteur dessiné en morceaux, à l'écran, pour un
-porteur au sol en X, Y (écran) regardant vers FACING."
+(defparameter *voxel-bearer-pole* '(0.089f0 0.344f0 3.5f0 0.25f0)
+  "Hampe du porte-enseigne de voxelite (models/porte-enseigne.vxl) au repos :
+sommet en avant, à droite de l'axe du soldat et en hauteur, puis longueur de la
+pointe dorée, en mètres (blocs × 0,0625).")
+
+(defun voxel-bearer-p (regiment atlas)
+  "Vrai si le porteur de REGIMENT se dessine avec la planche du porte-enseigne."
+  (and *voxel-soldiers* (atlas-sheet atlas :porte-enseigne) (atlas-sheet atlas :piquier)
+       (= 1 (regiment-weapon-look regiment))
+       (not (getf (stats-loadout (regiment-stats regiment)) :mount))))
+
+(defun bearer-finial-length (voxel)
+  "Longueur de la pointe dorée de la hampe, en mètres : le drapeau pend dessous."
+  (if voxel (fourth *voxel-bearer-pole*) *finial-length*))
+
+(defun bearer-pole-top (x y facing zoom &optional voxel)
+  "Sommet de la hampe d'un porteur dessiné en morceaux (ou, VOXEL vrai, avec la
+planche du porte-enseigne), à l'écran, pour un porteur au sol en X, Y (écran)
+regardant vers FACING."
   (let* ((c (cos facing)) (s (sin facing))
-         (f (+ *part-upright-forward* *bearer-pole-lean*))
-         (r *part-upright-side*))
+         (f (if voxel (first *voxel-bearer-pole*) (+ *part-upright-forward* *bearer-pole-lean*)))
+         (r (if voxel (second *voxel-bearer-pole*) *part-upright-side*))
+         (h (if voxel (third *voxel-bearer-pole*) *bearer-pole-height*)))
     (values (+ x (* zoom (- (* f c) (* r s))))
-            (+ y (* zoom (- (* *part-depth-squash* (+ (* f s) (* r c))) *bearer-pole-height*))))))
+            (+ y (* zoom (- (* *part-depth-squash* (+ (* f s) (* r c))) h))))))
 
 ;;; Quads du lot des morceaux. Ces macros lisent dans la portée de l'appel :
 ;;; SCALE (pixels d'écran par pixel de sprite), CELL-U, CELL-V, TEXEL-U,
@@ -518,6 +535,14 @@ rester celle d'un banc d'essai sans fenêtre."
          (vx-ticks (/ (float +ticks-per-second+ 1f0) (the single-float *voxel-frames-per-second*)))
          (vx-clips (if piquier (voxel-sheet-clips piquier)
                        (make-array +voxel-clip-slots+ :element-type 'fixnum :initial-element 0)))
+         ;; Porte-enseigne des piquiers : sa planche, ou les morceaux sans elle.
+         (porte (atlas-sheet atlas :porte-enseigne))
+         (pe-frames (if porte (voxel-sheet-frames porte) vx-frames))
+         (pe-rows (if porte (voxel-sheet-rows porte) vx-rows))
+         (pe-anchor-x (if porte (voxel-sheet-anchor-x porte) vx-anchor-x))
+         (pe-anchor-y (if porte (voxel-sheet-anchor-y porte) vx-anchor-y))
+         (pe-mask-dy (if porte (voxel-sheet-mask-dy porte) vx-mask-dy))
+         (pe-clips (if porte (voxel-sheet-clips porte) vx-clips))
          ;; Images de planche écoulées depuis le début de la bataille.
          (vx-clock (* (the single-float *voxel-frames-per-second*)
                       (/ (+ (float (the fixnum tick) 1f0) alpha) (float +ticks-per-second+ 1f0))))
@@ -529,7 +554,9 @@ rester celle d'un banc d'essai sans fenêtre."
          (brass-r (first brass)) (brass-g (second brass)) (brass-b (third brass)))
     (declare (type (simple-array fixnum (*)) vx-frames) (type (simple-array fixnum (32)) vx-clips)
              (type fixnum vx-rows vx-anchor-x vx-anchor-y vx-mask-dy)
-             (type single-float vx-clock vx-ticks))
+             (type single-float vx-clock vx-ticks)
+             (type (simple-array fixnum (*)) pe-frames) (type (simple-array fixnum (32)) pe-clips)
+             (type fixnum pe-rows pe-anchor-x pe-anchor-y pe-mask-dy))
     (declare (type fixnum count tick)
              (type single-float recoil-distance)
              (type fixnum-array order strike-ticks soldier-ranks stuns marches reloads soldier-regiments bearers lowered-ends
@@ -659,9 +686,11 @@ rester celle d'un banc d'essai sans fenêtre."
                            p1x p1y e1x e1y e2x e2y p2x p2y p3x p3y kx ky shot-age)
                      (type fixnum direction frame regiment-index weapon hand shield-frame)
                      (type (integer 0 255) team-r team-g team-b))
-            (if (and voxel-on (= weapon 1) (not bearer) (not mounted))
-                ;; Piquier de voxelite : une image de la planche selon son état.
-                (let* ((edge-rank (let ((depth (aref regiment-square-depths regiment-index)))
+            (if (and voxel-on (= weapon 1) (not mounted) (or (not bearer) porte))
+                ;; Piquier de voxelite, ou son porte-enseigne : une image de la
+                ;; planche selon son état.
+                (let* ((clips (if bearer pe-clips vx-clips))
+                       (edge-rank (let ((depth (aref regiment-square-depths regiment-index)))
                                     (if (plusp depth)
                                         (square-edge-depth depth
                                                            (aref regiment-square-files regiment-index)
@@ -671,23 +700,28 @@ rester celle d'un banc d'essai sans fenêtre."
                        ;; Clips en boucle : décalés par soldat.
                        (looped (+ (the fixnum (floor vx-clock)) (* 5 (logand i 15))))
                        (clip 0) (frame 0))
-                  (declare (type fixnum edge-rank looped clip frame) (type single-float age))
+                  (declare (type (simple-array fixnum (32)) clips)
+                           (type fixnum edge-rank looped clip frame) (type single-float age))
                   (macrolet ((play (id amount)
                                ;; Image AMOUNT (de 0 à 1) du clip ID.
-                               `(let ((count (aref vx-clips (1+ (* 2 ,id)))))
+                               `(let ((count (aref clips (1+ (* 2 ,id)))))
                                   (setf clip ,id
                                         frame (min (1- count)
                                                    (max 0 (the fixnum (floor (* ,amount (float count 1f0)))))))))
                              (cycle (id)
-                               `(setf clip ,id frame (mod looped (max 1 (aref vx-clips (1+ (* 2 ,id))))))))
+                               `(setf clip ,id frame (mod looped (max 1 (aref clips (1+ (* 2 ,id))))))))
                     (cond (stunned
                            ;; Rejeté par le coup (image 3), il revient en garde
                            ;; à la fin de l'étourdissement.
-                           (let ((count (aref vx-clips (1+ (* 2 +clip-etourdi+)))))
+                           (let ((count (aref clips (1+ (* 2 +clip-etourdi+)))))
                              (setf clip +clip-etourdi+
                                    frame (max (min 3 (1- count))
                                               (- count 1 (the fixnum
                                                               (floor (/ (float (aref stuns i) 1f0) vx-ticks))))))))
+                          ;; Le porte-enseigne ne frappe pas.
+                          ((and bearer moving)
+                           (play +clip-marche+ (- (/ phase two-pi) (ffloor (/ phase two-pi)))))
+                          (bearer (cycle +clip-repos+))
                           ((= 1 hand)
                            (if (< age strike-ticks-sword)
                                (play +clip-attaque-epee+ (/ age strike-ticks-sword))
@@ -702,11 +736,14 @@ rester celle d'un banc d'essai sans fenêtre."
                           (moving
                            (play +clip-marche+ (- (/ phase two-pi) (ffloor (/ phase two-pi)))))
                           (t (cycle +clip-repos+))))
-                  (let ((base (* 6 (+ (* (+ (aref vx-clips (* 2 clip)) frame) vx-rows)
+                  (let ((base (* 6 (+ (* (+ (aref clips (* 2 clip)) frame) (if bearer pe-rows vx-rows))
                                       (voxel-row facing)))))
                     (declare (type fixnum base))
-                    (voxel-quad vx-frames base vx-anchor-x vx-anchor-y vx-mask-dy sx sy 255
-                                team-r team-g team-b)))
+                    (if bearer
+                        (voxel-quad pe-frames base pe-anchor-x pe-anchor-y pe-mask-dy sx sy 255
+                                    team-r team-g team-b)
+                        (voxel-quad vx-frames base vx-anchor-x vx-anchor-y vx-mask-dy sx sy 255
+                                    team-r team-g team-b))))
             (macrolet ((project (f r h)
                          ;; Écran x, écran y et profondeur (vers l'écran) d'un point
                          ;; du repère du soldat, profondeur écrasée (*PART-DEPTH-SQUASH*).

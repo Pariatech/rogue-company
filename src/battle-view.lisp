@@ -322,12 +322,13 @@ vue éloignée, il flotte au-dessus du porteur, à une échelle fixe
                                       (- y (* zoom *horse-seat*))
                                       y))
                           ;; Le drapeau touche la hampe, sous la pointe dorée.
+                          (voxel (voxel-bearer-p regiment atlas))
                           (pole-left (if scale
-                                         (fround (bearer-pole-top x pole-y facing zoom))
+                                         (fround (bearer-pole-top x pole-y facing zoom voxel))
                                          (fround x)))
                           (top (if scale
-                                   (fround (+ (nth-value 1 (bearer-pole-top x pole-y facing zoom))
-                                              (* zoom *finial-length*)))
+                                   (fround (+ (nth-value 1 (bearer-pole-top x pole-y facing zoom voxel))
+                                              (* zoom (bearer-finial-length voxel))))
                                    (fround (- y (* zoom *overview-flag-height*)))))
                           (w (* flag-scale flag-width))
                           (left (if mirror (- pole-left w) (+ pole-left flag-scale)))
