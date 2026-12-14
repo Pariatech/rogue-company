@@ -72,10 +72,11 @@
                (:file "ai-tests")
                (:file "ai-plan-tests")
                (:file "victory-tests")
-               (:file "replay-tests"))
+               (:file "replay-tests")
+               (:file "sprite-tests"))
   :perform (asdf:test-op (o c)
              (when (member nil (mapcar (lambda (suite)
                                        (uiop:symbol-call :fiveam :run!
                                                          (uiop:find-symbol* suite :rogue-company/tests)))
-                                     '(:formation :cases :battle :collision :terrain :combat :flanks :stances :equipment :charge :command :groups :ai :ai-plan :victory :replay)))
+                                     '(:formation :cases :battle :collision :terrain :combat :flanks :stances :equipment :charge :command :groups :ai :ai-plan :victory :replay :sprites)))
                (error "Des tests ont échoué."))))

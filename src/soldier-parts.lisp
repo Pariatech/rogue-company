@@ -224,6 +224,48 @@ centré en X, Y à l'écran, sur des pixels entiers."
      (rlgl::texcoord-2f u1 v1) (rlgl:vertex-2f right bottom)
      (rlgl::texcoord-2f u1 v0) (rlgl:vertex-2f right top)))
 
+(defparameter *voxel-soldiers* t
+  "Dessine les piquiers avec la planche de voxelite (:piquier de l'atlas) au
+lieu des morceaux ; B bascule en bataille.")
+
+(defparameter *voxel-frames-per-second* 12f0
+  "Images par seconde des planches de voxelite (voxelite : une image sur deux
+d'un clip à 24 images par seconde).")
+
+(defmacro voxel-quad (frames base anchor-x anchor-y mask-dy x y shade red green blue)
+  "Image d'une planche de voxelite : la case dont les 6 entiers commencent à
+BASE dans FRAMES, son ancre (ANCHOR-X, ANCHOR-Y dans la case) au point X, Y de
+l'écran, assombrie à SHADE ; puis son masque, MASK-DY pixels plus bas dans
+l'atlas, teint de RED GREEN BLUE."
+  `(let ((w (aref ,frames (+ ,base 2))))
+     (when (plusp w)
+       (let* ((ax (float (aref ,frames ,base) 1f0))
+              (ay (float (aref ,frames (+ ,base 1)) 1f0))
+              (wf (float w 1f0))
+              (hf (float (aref ,frames (+ ,base 3)) 1f0))
+              (left (fround (- ,x (* scale (float (- ,anchor-x (aref ,frames (+ ,base 4))) 1f0)))))
+              (top (fround (- ,y (* scale (float (- ,anchor-y (aref ,frames (+ ,base 5))) 1f0)))))
+              (right (+ left (* scale wf))) (bottom (+ top (* scale hf)))
+              (u0 (* texel-u ax)) (u1 (* texel-u (+ ax wf)))
+              (v0 (* texel-v ay)) (v1 (* texel-v (+ ay hf)))
+              (dv (* texel-v (float ,mask-dy 1f0))))
+         (declare (type single-float ax ay wf hf left top right bottom u0 u1 v0 v1 dv))
+         (rlgl:color-4ub ,shade ,shade ,shade 255)
+         (rlgl::texcoord-2f u0 v0) (rlgl:vertex-2f left top)
+         (rlgl::texcoord-2f u0 v1) (rlgl:vertex-2f left bottom)
+         (rlgl::texcoord-2f u1 v1) (rlgl:vertex-2f right bottom)
+         (rlgl::texcoord-2f u1 v0) (rlgl:vertex-2f right top)
+         (rlgl:color-4ub ,red ,green ,blue 255)
+         (rlgl::texcoord-2f u0 (+ v0 dv)) (rlgl:vertex-2f left top)
+         (rlgl::texcoord-2f u0 (+ v1 dv)) (rlgl:vertex-2f left bottom)
+         (rlgl::texcoord-2f u1 (+ v1 dv)) (rlgl:vertex-2f right bottom)
+         (rlgl::texcoord-2f u1 (+ v0 dv)) (rlgl:vertex-2f right top)))))
+
+(defmacro voxel-row (facing)
+  "Rangée d'une planche de voxelite (16 directions) pour un soldat regardant vers
+FACING : rangée 0 vers le bas de l'écran (pi/2), rangée 4 vers l'est (0)."
+  `(mod (the fixnum (round (- (* 0.5f0 (float pi 1f0)) ,facing) (/ (float pi 1f0) 8f0))) 16))
+
 (defmacro turned-part-quad (row column w h x y flip angle-cos angle-sin red green blue)
   "Comme PART-QUAD, tourné autour de son centre (cosinus et sinus de l'angle,
 dans le sens des aiguilles d'une montre à l'écran)."
@@ -465,12 +507,29 @@ rester celle d'un banc d'essai sans fenêtre."
          (halberd-rest *halberd-rest*) (halberd-guard *halberd-guard*)
          (halberd-raised *halberd-raised*) (halberd-cut *halberd-cut*)
          (shield-threshold (the single-float *shield-facing-threshold*))
+         (piquier (atlas-sheet atlas :piquier))
+         (voxel-on (and piquier *voxel-soldiers* t))
+         (vx-frames (if piquier (voxel-sheet-frames piquier) (make-array 0 :element-type 'fixnum)))
+         (vx-rows (if piquier (voxel-sheet-rows piquier) 16))
+         (vx-anchor-x (if piquier (voxel-sheet-anchor-x piquier) 0))
+         (vx-anchor-y (if piquier (voxel-sheet-anchor-y piquier) 0))
+         (vx-mask-dy (if piquier (voxel-sheet-mask-dy piquier) 0))
+         ;; Ticks par image de planche.
+         (vx-ticks (/ (float +ticks-per-second+ 1f0) (the single-float *voxel-frames-per-second*)))
+         (vx-clips (if piquier (voxel-sheet-clips piquier)
+                       (make-array 16 :element-type 'fixnum :initial-element 0)))
+         ;; Images de planche écoulées depuis le début de la bataille.
+         (vx-clock (* (the single-float *voxel-frames-per-second*)
+                      (/ (+ (float (the fixnum tick) 1f0) alpha) (float +ticks-per-second+ 1f0))))
          (wood *pike-wood*) (steel *pike-steel*) (gold *finial-color*)
          (brass *sword-guard-color*)
          (wood-r (first wood)) (wood-g (second wood)) (wood-b (third wood))
          (steel-r (first steel)) (steel-g (second steel)) (steel-b (third steel))
          (gold-r (first gold)) (gold-g (second gold)) (gold-b (third gold))
          (brass-r (first brass)) (brass-g (second brass)) (brass-b (third brass)))
+    (declare (type (simple-array fixnum (*)) vx-frames) (type (simple-array fixnum (16)) vx-clips)
+             (type fixnum vx-rows vx-anchor-x vx-anchor-y vx-mask-dy)
+             (type single-float vx-clock vx-ticks))
     (declare (type fixnum count tick)
              (type single-float recoil-distance)
              (type fixnum-array order strike-ticks soldier-ranks stuns marches reloads soldier-regiments bearers lowered-ends
@@ -600,6 +659,51 @@ rester celle d'un banc d'essai sans fenêtre."
                            p1x p1y e1x e1y e2x e2y p2x p2y p3x p3y kx ky shot-age)
                      (type fixnum direction frame regiment-index weapon hand shield-frame)
                      (type (integer 0 255) team-r team-g team-b))
+            (if (and voxel-on (= weapon 1) (not bearer) (not mounted))
+                ;; Piquier de voxelite : une image de la planche selon son état.
+                (let* ((edge-rank (let ((depth (aref regiment-square-depths regiment-index)))
+                                    (if (plusp depth)
+                                        (square-edge-depth depth
+                                                           (aref regiment-square-files regiment-index)
+                                                           (aref soldier-ranks i) (aref soldier-files i))
+                                        (aref soldier-ranks i))))
+                       (age (+ alpha (float (min 1000000 (- tick (aref strike-ticks i))) 1f0)))
+                       ;; Clips en boucle : décalés par soldat.
+                       (looped (+ (the fixnum (floor vx-clock)) (* 5 (logand i 15))))
+                       (clip 0) (frame 0))
+                  (declare (type fixnum edge-rank looped clip frame) (type single-float age))
+                  (macrolet ((play (id amount)
+                               ;; Image AMOUNT (de 0 à 1) du clip ID.
+                               `(let ((count (aref vx-clips (1+ (* 2 ,id)))))
+                                  (setf clip ,id
+                                        frame (min (1- count)
+                                                   (max 0 (the fixnum (floor (* ,amount (float count 1f0)))))))))
+                             (cycle (id)
+                               `(setf clip ,id frame (mod looped (max 1 (aref vx-clips (1+ (* 2 ,id))))))))
+                    (cond (stunned
+                           ;; Rejeté par le coup (image 3), il revient en garde
+                           ;; à la fin de l'étourdissement.
+                           (let ((count (aref vx-clips (1+ (* 2 +clip-etourdi+)))))
+                             (setf clip +clip-etourdi+
+                                   frame (max (min 3 (1- count))
+                                              (- count 1 (the fixnum
+                                                              (floor (/ (float (aref stuns i) 1f0) vx-ticks))))))))
+                          ((= 1 hand)
+                           (if (< age strike-ticks-sword)
+                               (play +clip-attaque-epee+ (/ age strike-ticks-sword))
+                               (cycle +clip-garde-epee+)))
+                          ((< edge-rank (aref lowered-ends regiment-index))
+                           (if (< age thrust-ticks)
+                               (play +clip-attaque-pique+ (/ age thrust-ticks))
+                               (cycle +clip-garde-pique+)))
+                          (moving
+                           (play +clip-marche+ (- (/ phase two-pi) (ffloor (/ phase two-pi)))))
+                          (t (cycle +clip-repos+))))
+                  (let ((base (* 6 (+ (* (+ (aref vx-clips (* 2 clip)) frame) vx-rows)
+                                      (voxel-row facing)))))
+                    (declare (type fixnum base))
+                    (voxel-quad vx-frames base vx-anchor-x vx-anchor-y vx-mask-dy sx sy 255
+                                team-r team-g team-b)))
             (macrolet ((project (f r h)
                          ;; Écran x, écran y et profondeur (vers l'écran) d'un point
                          ;; du repère du soldat, profondeur écrasée (*PART-DEPTH-SQUASH*).
@@ -1068,7 +1172,7 @@ rester celle d'un banc d'essai sans fenêtre."
                   (rlgl:vertex-2f (- px half) (- py half))
                   (rlgl:vertex-2f (- px half) (+ py half))
                   (rlgl:vertex-2f (+ px half) (+ py half))
-                  (rlgl:vertex-2f (+ px half) (- py half))))))))))
+                  (rlgl:vertex-2f (+ px half) (- py half)))))))))))
     (rlgl:end)
     (rlgl:set-texture 0)))
 
@@ -1204,7 +1308,21 @@ rester celle d'un banc d'essai sans fenêtre."
          (halberd-length (the single-float *halberd-length*))
          (halberd-head (the single-float *halberd-head*))
          (half-line (* 0.5f0 scale (the single-float *pike-width*)))
-         (wood *pike-wood*) (steel *pike-steel*))
+         (wood *pike-wood*) (steel *pike-steel*)
+         (piquier (atlas-sheet atlas :piquier))
+         (voxel-on (and piquier *voxel-soldiers* t))
+         (vx-frames (if piquier (voxel-sheet-frames piquier) (make-array 0 :element-type 'fixnum)))
+         (vx-rows (if piquier (voxel-sheet-rows piquier) 16))
+         (vx-anchor-x (if piquier (voxel-sheet-anchor-x piquier) 0))
+         (vx-anchor-y (if piquier (voxel-sheet-anchor-y piquier) 0))
+         (vx-mask-dy (if piquier (voxel-sheet-mask-dy piquier) 0))
+         ;; Ticks par image de planche.
+         (vx-ticks (/ (float +ticks-per-second+ 1f0) (the single-float *voxel-frames-per-second*)))
+         (vx-first (if piquier (aref (voxel-sheet-clips piquier) (* 2 +clip-mort+)) 0))
+         (vx-count (if piquier (aref (voxel-sheet-clips piquier) (1+ (* 2 +clip-mort+))) 0)))
+    (declare (type (simple-array fixnum (*)) vx-frames)
+             (type fixnum vx-rows vx-anchor-x vx-anchor-y vx-mask-dy vx-first vx-count)
+             (type single-float vx-ticks))
     (declare (type fixnum total capacity n oldest corpse-shade lowered-ranks)
              (type float-array xs ys facings)
              (type fixnum-array sides ticks ranks death-regiments regiment-weapons regiment-shields
@@ -1259,6 +1377,15 @@ rester celle d'un banc d'essai sans fenêtre."
               (declare (type single-float facing c s progress fall tilt sin-tilt cos-tilt
                              fall-angle gdx gdy turn turn-cos turn-sin)
                        (type fixnum direction frame light team-r team-g team-b regiment weapon))
+              (if (and voxel-on (= weapon 1) (plusp vx-count)
+                       (not (= 1 (aref regiment-mounts regiment))))
+                  ;; Piquier de voxelite : le clip mort, puis sa dernière image.
+                  (let* ((frame (min (1- vx-count)
+                                     (the fixnum (floor (/ (- now (float (aref ticks slot) 1f0)) vx-ticks)))))
+                         (base (* 6 (+ (* (+ vx-first frame) vx-rows) (voxel-row facing)))))
+                    (declare (type fixnum frame base))
+                    (voxel-quad vx-frames base vx-anchor-x vx-anchor-y vx-mask-dy sx sy light
+                                team-r team-g team-b))
               (macrolet ((ground (wx wy h)
                            ;; Écran d'un point décalé de WX, WY au sol et à la hauteur H,
                            ;; profondeur écrasée comme pour les vivants.
@@ -1455,6 +1582,6 @@ rester celle d'un banc d'essai sans fenêtre."
                 (multiple-value-bind (x y) (axis head-height)
                   (declare (type single-float x y))
                   (turned-part-quad head-row frame head-w head-h x y mirror turn-cos turn-sin
-                                    light light light)))))))
+                                    light light light))))))))
       (rlgl:end)
       (rlgl:set-texture 0))))

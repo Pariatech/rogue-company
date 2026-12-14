@@ -197,6 +197,8 @@ d'avant."
            (setf *draw-ai-plan* (not *draw-ai-plan*)))
          (when (key-pressed-p :key-m)
            (setf *topographic-mode* (not *topographic-mode*)))
+         (when (key-pressed-p :key-b)
+           (setf *voxel-soldiers* (not *voxel-soldiers*)))
          (when (and (scene-player-p scene) (not (end-screen-p scene)))
            (update-command (scene-command scene) (scene-battle scene) (scene-camera scene)))
          (update-camera (scene-camera scene) dt)
