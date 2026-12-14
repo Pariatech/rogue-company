@@ -42,8 +42,12 @@
 (defconstant +clip-attaque-epee+ 5)
 (defconstant +clip-etourdi+ 6)
 (defconstant +clip-mort+ 7)
+(defconstant +clip-marche-pique+ 8)
+(defconstant +voxel-clip-slots+ 32
+  "Deux entiers par clip : jusqu'à 16 clips (le type (simple-array fixnum (32)) le répète).")
 (defparameter *voxel-clip-names*
-  #(:repos :marche :garde-pique :attaque-pique :garde-epee :attaque-epee :etourdi :mort))
+  #(:repos :marche :garde-pique :attaque-pique :garde-epee :attaque-epee :etourdi :mort
+    :marche-pique))
 
 (defstruct (voxel-sheet (:constructor %make-voxel-sheet))
   "Planche de voxelite dans l'atlas. FRAMES : 6 entiers par case (colonne × ROWS
@@ -59,14 +63,14 @@ de face (le soldat regarde vers le bas de l'écran), puis tout le tour, de
   (anchor-x 0 :type fixnum)
   (anchor-y 0 :type fixnum)
   (mask-dy 0 :type fixnum)
-  (clips (make-array 16 :element-type 'fixnum :initial-element 0)
-   :type (simple-array fixnum (16))))
+  (clips (make-array +voxel-clip-slots+ :element-type 'fixnum :initial-element 0)
+   :type (simple-array fixnum (32))))
 
 (defun make-voxel-sheet (description)
   "VOXEL-SHEET d'une entrée :sheets de atlas.sexp."
   (destructuring-bind (&key rows anchor mask-dy animations frames &allow-other-keys) description
     (let ((flat (make-array (* 6 (length frames)) :element-type 'fixnum))
-          (clips (make-array 16 :element-type 'fixnum :initial-element 0)))
+          (clips (make-array +voxel-clip-slots+ :element-type 'fixnum :initial-element 0)))
       (loop for frame across frames for k from 0
             do (loop for v in frame for j from 0 do (setf (aref flat (+ (* 6 k) j)) v)))
       (loop for name across *voxel-clip-names* for k from 0

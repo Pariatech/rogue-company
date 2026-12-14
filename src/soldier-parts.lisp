@@ -517,7 +517,7 @@ rester celle d'un banc d'essai sans fenêtre."
          ;; Ticks par image de planche.
          (vx-ticks (/ (float +ticks-per-second+ 1f0) (the single-float *voxel-frames-per-second*)))
          (vx-clips (if piquier (voxel-sheet-clips piquier)
-                       (make-array 16 :element-type 'fixnum :initial-element 0)))
+                       (make-array +voxel-clip-slots+ :element-type 'fixnum :initial-element 0)))
          ;; Images de planche écoulées depuis le début de la bataille.
          (vx-clock (* (the single-float *voxel-frames-per-second*)
                       (/ (+ (float (the fixnum tick) 1f0) alpha) (float +ticks-per-second+ 1f0))))
@@ -527,7 +527,7 @@ rester celle d'un banc d'essai sans fenêtre."
          (steel-r (first steel)) (steel-g (second steel)) (steel-b (third steel))
          (gold-r (first gold)) (gold-g (second gold)) (gold-b (third gold))
          (brass-r (first brass)) (brass-g (second brass)) (brass-b (third brass)))
-    (declare (type (simple-array fixnum (*)) vx-frames) (type (simple-array fixnum (16)) vx-clips)
+    (declare (type (simple-array fixnum (*)) vx-frames) (type (simple-array fixnum (32)) vx-clips)
              (type fixnum vx-rows vx-anchor-x vx-anchor-y vx-mask-dy)
              (type single-float vx-clock vx-ticks))
     (declare (type fixnum count tick)
@@ -693,9 +693,12 @@ rester celle d'un banc d'essai sans fenêtre."
                                (play +clip-attaque-epee+ (/ age strike-ticks-sword))
                                (cycle +clip-garde-epee+)))
                           ((< edge-rank (aref lowered-ends regiment-index))
-                           (if (< age thrust-ticks)
-                               (play +clip-attaque-pique+ (/ age thrust-ticks))
-                               (cycle +clip-garde-pique+)))
+                           (cond ((< age thrust-ticks)
+                                  (play +clip-attaque-pique+ (/ age thrust-ticks)))
+                                 ;; Avance sur l'ennemi en présentant la pique.
+                                 (moving
+                                  (play +clip-marche-pique+ (- (/ phase two-pi) (ffloor (/ phase two-pi)))))
+                                 (t (cycle +clip-garde-pique+))))
                           (moving
                            (play +clip-marche+ (- (/ phase two-pi) (ffloor (/ phase two-pi)))))
                           (t (cycle +clip-repos+))))
