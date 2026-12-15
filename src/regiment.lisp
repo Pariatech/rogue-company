@@ -78,10 +78,7 @@ basses et arquebuses en joue, même sans ordre d'attaque.")
    (volley-rank :initform 0 :accessor regiment-volley-rank :type fixnum
                 :documentation "Feu par rang : rang qui tire la prochaine salve.")
    (group :initform nil :accessor regiment-group
-          :documentation "Groupe de régiments liés auquel il appartient (groups.lisp), ou NIL.")
-   (support :initform 0f0 :accessor regiment-support :type single-float
-            :documentation "Part du moral perdu que lui épargnent ses compagnons de groupe
-en bon ordre (groups.lisp, UPDATE-SUPPORT), de 0 à *GROUP-SUPPORT*.")
+          :documentation "Groupe de régiments auquel il appartient (groups.lisp), ou NIL.")
    (pace :initform 0f0 :accessor regiment-pace :type single-float
          :documentation "Pas de marche imposé par son groupe, en m/s (celui du plus lent),
 ou 0 : le sien.")
@@ -431,7 +428,7 @@ ralenti ou hâté par la pente de TERRAIN."
                                   (regiment-charging-p regiment)
                                   (>= (regiment-charge-contact regiment) 0))
                               (stats-run-speed stats)
-                              ;; Lié, il marche au pas du plus lent de son groupe.
+                              ;; Groupé, il marche au pas du plus lent de son groupe.
                               (if (plusp (regiment-pace regiment))
                                   (min (stats-speed stats) (regiment-pace regiment))
                                   (stats-speed stats)))

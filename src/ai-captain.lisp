@@ -205,6 +205,11 @@ TASK du plan PLAN)."))
   (when (and (ai-free-p regiment) (not (answer-call commander battle regiment)))
     (run-reserve commander battle plan regiment)))
 
+(defmethod captain-act (captain (kind (eql :sleeve)) commander battle plan regiment task)
+  (declare (ignore captain))
+  (when (ai-free-p regiment)
+    (run-sleeve commander battle plan regiment task)))
+
 (defmethod captain-act (captain (kind (eql :wing)) commander battle plan regiment task)
   (declare (ignore captain task))
   (when (wing-free-p regiment)
@@ -242,8 +247,9 @@ TASK du plan PLAN)."))
       (advance-line plan battle))
     (when plan
       (live-calls commander battle)
-      ;; Les tireurs d'abord : leurs appels sont entendus au même réveil.
-      (dolist (kinds '((:screen) (:line :guard :reserve :wing)))
+      ;; Les tireurs d'abord : leurs appels sont entendus au même réveil. Ceux
+      ;; d'un groupe après leurs piques, dont la marche les emmène (AI-MOVE).
+      (dolist (kinds '((:screen) (:line :guard :reserve :wing) (:sleeve)))
         (maphash (lambda (k task)
                    (let ((kind (getf task :kind)))
                      (when (member kind kinds)

@@ -13,8 +13,8 @@
   (rogue-company::task-kind (ai-plan-of battle) regiment))
 
 (test groups-follow-the-roles
-  "Bataille contre l'IA : piques en ligne, tireurs en manches de leurs Tercios
-(*AI-USE-TERCIO*), rodeleros et espadonniers aux flancs, hallebardiers en
+  "Bataille contre l'IA : piques en ligne, tireurs groupés avec elles
+(*AI-USE-GROUPS*), rodeleros et espadonniers aux flancs, hallebardiers en
 réserve, cavalerie aux ailes."
   (let ((b (rogue-company::make-ai-battle)))
     (run-ticks b 30)
@@ -32,23 +32,33 @@ réserve, cavalerie aux ailes."
 (test line-advances-aligned
   "Contre une armée qui attend, la ligne de l'IA avance alignée (ses piques à
 moins de 6 m de la même profondeur) jusqu'à s'engager, au pas du plus lent
-quand une colline en ralentit un."
+quand une colline en ralentit un. Quand un plan refait tourne l'axe, une ligne
+large de groupes paraît décalée de 8 m sur le nouveau : elle doit s'y réaligner
+en moins de 15 s (les premiers attendent le dernier), puis le rester."
   (let ((b (rogue-company::make-ai-battle))
-        (spread 0f0))
+        (spread 0f0) (angle nil) (realigning nil) (longest 0))
     (loop repeat (* 30 180)
           for plan = (ai-plan-of b)
           until (and plan (eq :engaged (rogue-company::plan-phase plan)))
           do (rogue-company::battle-tick b)
              (when plan
-               (let ((depths (loop for k in (rogue-company::plan-line plan)
-                                   for r = (nth k (regiments b))
-                                   when (rogue-company::fighting-p r)
-                                     collect (nth-value 1 (rogue-company::regiment-coordinates
-                                                           plan r (rogue-company::battle-soldiers b))))))
-                 (when depths
-                   (setf spread (max spread (- (reduce #'max depths) (reduce #'min depths))))))))
+               (let* ((depths (loop for k in (rogue-company::plan-line plan)
+                                    for r = (nth k (regiments b))
+                                    when (rogue-company::fighting-p r)
+                                      collect (nth-value 1 (rogue-company::regiment-coordinates
+                                                            plan r (rogue-company::battle-soldiers b)))))
+                      (now (if depths (- (reduce #'max depths) (reduce #'min depths)) 0f0)))
+                 (unless (eql angle (rogue-company::plan-angle plan))
+                   (when angle (setf realigning 0))
+                   (setf angle (rogue-company::plan-angle plan)))
+                 (cond ((and realigning (>= now 6f0))
+                        (incf realigning)
+                        (setf longest (max longest realigning)))
+                       (t (setf realigning nil
+                                spread (max spread now)))))))
     (is (eq :engaged (rogue-company::plan-phase (ai-plan-of b))) "elle s'engage")
-    (is (< spread 6f0) "écart de profondeur ~,1f m" spread)))
+    (is (< spread 6f0) "écart de profondeur ~,1f m" spread)
+    (is (< longest (* 30 15)) "réalignée en ~,1f s" (/ longest 30.0))))
 
 (test line-waits-for-the-skirmish
   "La ligne s'arrête dès que ses tireurs ont l'ennemi à portée, attend pendant
@@ -211,9 +221,9 @@ leur portée."
 
 (test guards-answer-the-shooters-call
   "Des tireurs de l'écran que de la cavalerie ennemie charge appellent à l'aide ;
-une garde à portée de l'appel attaque la cavalerie. Sans Tercio : liés, les
+une garde à portée de l'appel attaque la cavalerie. Sans groupes : groupés, les
 tireurs ne sont plus un écran."
-  (let* ((rogue-company::*ai-use-tercio* nil)
+  (let* ((rogue-company::*ai-use-groups* nil)
          (b (ai-battle '(0 :light-cavalry 60 -20 30 0)
                        '(1 :pikemen 225 60 0 180) '(1 :arquebusiers 105 40 0 180)
                        '(1 :rodeleros 105 62 -30 180) '(1 :halberdiers 105 62 30 180)))
@@ -279,10 +289,10 @@ tireurs ne sont plus un écran."
     (rogue-company::drop-lost-target battle pikes)
     (is (eq :move (first (rogue-company::regiment-orders pikes))))))
 
-(test tercios-link-pikes-and-shooters
-  "Avec *AI-USE-TERCIO*, chaque régiment de piques de l'IA prend ses tireurs en
-Tercio : ils deviennent ses manches, et le Tercio avance d'un bloc."
-  (let ((b (rogue-company::make-ai-battle :settings '((1 rogue-company::*ai-use-tercio* t)))))
+(test ai-groups-pikes-and-shooters
+  "Avec *AI-USE-GROUPS*, chaque régiment de piques de l'IA groupe ses tireurs sur
+ses ailes, et le groupe avance d'un bloc."
+  (let ((b (rogue-company::make-ai-battle :settings '((1 rogue-company::*ai-use-groups* t)))))
     (run-ticks b 30)
     (let ((blue (remove-if-not (lambda (r) (= 1 (rogue-company::regiment-side r))) (regiments b))))
       (dolist (r blue)
@@ -290,10 +300,10 @@ Tercio : ils deviennent ses manches, et le Tercio avance d'un bloc."
           (:shooters
            (is (eq :sleeve (task-of b r)) "~a" (rogue-company::regiment-name r))
            (let ((group (rogue-company::regiment-group r)))
-             (is (and group (eq :tercio (rogue-company::group-disposition group))))
+             (is-true group)
              (is (find :pikes (rogue-company::group-members group) :key #'rogue-company::regiment-role))))
           (:pikes (is (eq :line (task-of b r))))))
-      ;; Le Tercio avance d'un bloc : ses manches restent à hauteur de ses piques.
+      ;; Le groupe avance d'un bloc : ses tireurs restent à hauteur de ses piques.
       (run-ticks b (* 30 40))
       (dolist (r blue)
         (when (and (eq :shooters (rogue-company::regiment-role r))

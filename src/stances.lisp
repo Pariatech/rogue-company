@@ -161,7 +161,7 @@ regarde déjà vers lui), et reprend son ordre d'attaque, s'il en avait un."
 (defun update-skirmish (battle regiment)
   "Posture :SKIRMISH : déclenche, suit et termine le repli de REGIMENT."
   (when (and (eq (regiment-stance regiment) :skirmish)
-             ;; Lié, il garde sa place dans son groupe (groups.lisp).
+             ;; Groupé, il garde sa place dans son groupe (groups.lisp).
              (null (regiment-group regiment))
              (plusp (regiment-alive regiment))
              (not (regiment-routed-p regiment)))

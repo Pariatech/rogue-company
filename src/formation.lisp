@@ -40,11 +40,6 @@ régiment à cet exercice (ADD-REGIMENT).")
                  :documentation "Files de la grille des soldats depuis la dernière
 reformation (regiment.lisp, LAYOUT-REGIMENT), ou NIL : FORMATION-FILES les
 déduit du nombre de soldats.")
-   (gap :initform 0f0 :accessor formation-gap :type single-float
-        :documentation "Écart, en mètres, ouvert au milieu du front : la moitié gauche des
-files d'un côté, la moitié droite de l'autre. Un régiment de tireurs en Tercio se
-divise ainsi en deux manches autour de ses piques (groups.lisp) ; ni les rangs ni
-les files ne changent, seulement leur place.")
    (file-spacing :initarg :file-spacing :initform nil :accessor formation-file-spacing
                  :documentation "Écart entre files, s'il diffère de SPACING : files ouvertes
 des tireurs, dont les intervalles servent à la contremarche.")))
@@ -53,21 +48,9 @@ des tireurs, dont les intervalles servent à la contremarche.")))
   "Écart entre files."
   (or (formation-file-spacing formation) (formation-spacing formation)))
 
-(declaim (inline gap-offset))
-(defun gap-offset (formation file files)
-  "Décalage latéral de la file FILE sur FILES par l'écart du milieu du front."
-  (declare (type fixnum file files))
-  (let ((gap (formation-gap formation)))
-    (declare (type single-float gap))
-    (cond ((or (zerop gap) (< files 2)) 0f0)
-          ((< file (floor files 2)) (* -0.5f0 gap))
-          (t (* 0.5f0 gap)))))
-
 (defun formation-width (formation files)
-  "Largeur du front de FILES files, de centre à centre des files extrêmes, écart
-du milieu compris."
-  (+ (* (formation-lateral-spacing formation) (float (max 0 (1- files)) 1f0))
-     (if (> files 1) (formation-gap formation) 0f0)))
+  "Largeur du front de FILES files, de centre à centre des files extrêmes."
+  (* (formation-lateral-spacing formation) (float (max 0 (1- files)) 1f0)))
 
 (defun make-formation (&key (x 0) (y 0) (facing 0) (ranks 4) (spacing 1) files file-spacing)
   (make-instance 'formation :x (float x 1f0) :y (float y 1f0) :facing (float facing 1f0)
@@ -136,8 +119,7 @@ FILES files, et le vecteur unitaire vers la droite du front."
          (facing (formation-facing formation))
          (forward-x (cos facing)) (forward-y (sin facing))
          (right-x (- forward-y)) (right-y forward-x)
-         (lateral (+ (* file-spacing (- (float file 1f0) (* 0.5f0 (float (1- files) 1f0))))
-                     (gap-offset formation file files)))
+         (lateral (* file-spacing (- (float file 1f0) (* 0.5f0 (float (1- files) 1f0)))))
          (forward (- (* 0.5f0 spacing (float (1- depth) 1f0)) (* spacing (float rank 1f0)))))
     (declare (type single-float spacing file-spacing facing forward-x forward-y right-x right-y
                    lateral forward))
@@ -184,8 +166,7 @@ incomplet, centré, sauf en files ouvertes, où chacun reste derrière sa file."
       (dotimes (i count)
         (multiple-value-bind (rank file) (floor i files)
           (let* ((in-rank (if centered (min files (- count (* rank files))) files))
-                 (lateral (+ (* file-spacing (- (float file 1f0) (* 0.5f0 (float (1- in-rank) 1f0))))
-                             (gap-offset formation file in-rank)))
+                 (lateral (* file-spacing (- (float file 1f0) (* 0.5f0 (float (1- in-rank) 1f0)))))
                  (depth (- front (* spacing (float rank 1f0)))))
             (declare (type fixnum in-rank) (type single-float lateral depth))
             (setf (aref slot-x (+ start i)) (+ center-x (* forward-x depth) (* right-x lateral))

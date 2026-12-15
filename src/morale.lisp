@@ -44,11 +44,9 @@ de sa formation : il fuit en désordre, pas en rangs.")
   (eq (first (regiment-orders regiment)) :rout))
 
 (defun lose-morale (regiment amount)
-  "Ôte AMOUNT au moral de REGIMENT, moins ce que lui épargne le soutien de son
-groupe (REGIMENT-SUPPORT, groups.lisp)."
+  "Ôte AMOUNT au moral de REGIMENT."
   (setf (regiment-morale regiment)
-        (max 0f0 (- (regiment-morale regiment)
-                    (* (float amount 1f0) (- 1f0 (regiment-support regiment)))))))
+        (max 0f0 (- (regiment-morale regiment) (float amount 1f0)))))
 
 (defun casualty-morale (regiment)
   "Moral perdu pour un mort de REGIMENT."
@@ -213,9 +211,7 @@ distance d'arrêt (plus *CLOSE-IN-SLACK*) et qu'il suit ses emplacements
                 (formation-facing formation) away
                 (regiment-orders regiment) (list :rout)
                 (regiment-holding-p regiment) nil
-                (regiment-slots-dirty-p regiment) t)
-          ;; Ses compagnons de groupe en sont ébranlés (groups.lisp).
-          (group-rout-shock regiment))))))
+                (regiment-slots-dirty-p regiment) t))))))
 
 (defun update-morale (battle regiment)
   "Poussée, remontée du moral hors contact, et débandade sous le seuil."

@@ -169,20 +169,30 @@ pas redonné.")
 
 ;;; Ordres
 
+(defun sent-to-p (regiment x y facing)
+  "Vrai si REGIMENT marche déjà vers X, Y (à *AI-MOVE-SLACK* près), front vers FACING."
+  (let ((orders (regiment-orders regiment)))
+    (and (eq (first orders) :move)
+         (< (+ (abs (- (second orders) x)) (abs (- (third orders) y))) *ai-move-slack*)
+         (< (abs (wrap-angle (- (fourth orders) facing))) 0.1f0))))
+
 (defun ai-move (regiment x y facing)
-  "Envoie REGIMENT en X, Y, front vers FACING, sauf s'il y est déjà envoyé. Lié
-(un Tercio), il y va avec tout son groupe, à sa place dans le groupe."
-  (let ((orders (regiment-orders regiment))
-        (group (regiment-group regiment)))
-    (unless (and (eq (first orders) :move)
-                 (null (and group (group-orders group)))
-                 (< (+ (abs (- (second orders) x)) (abs (- (third orders) y))) *ai-move-slack*)
-                 (< (abs (wrap-angle (- (fourth orders) facing))) 0.1f0))
+  "Envoie REGIMENT en X, Y, front vers FACING, sauf s'il y est déjà envoyé.
+Groupé, il emmène son groupe : chaque régiment à sa place autour de lui, sauf
+ceux qui se battent (qui ont une cible, ou ne sont pas libres, AI-FREE-P) : ils
+la rejoindront (RUN-SLEEVE)."
+  (unless (sent-to-p regiment x y facing)
+    (let ((group (regiment-group regiment)))
       (if group
           (multiple-value-bind (ox oy)
               (group-point 0f0 0f0 facing (nth (position regiment (group-members group))
                                                (group-places group)))
-            (order-unit-move group (- x ox) (- y oy) facing))
+            (setf (group-facing group) (float facing 1f0))
+            (loop for (member px py front) in (group-placements group (- x ox) (- y oy) facing)
+                  when (or (eq member regiment)
+                           (and (ai-free-p member)
+                                (not (eq (first (regiment-orders member)) :attack))))
+                    do (order-move member px py front)))
           (order-move regiment x y facing)))))
 
 (defun target-of (battle regiment)
@@ -215,22 +225,36 @@ le rattraper (CATCHABLE-P) ; sinon NIL, et sa tâche le rappelle."
   (let ((target (fighting-target battle regiment)))
     (and target (catchable-p regiment target) target)))
 
+(defparameter *ai-fire-at-armed-groups* t
+  "Vrai : un régiment de mêlée de l'IA groupé avec des tireurs ne marche pas au
+contact d'un régiment dont le groupe a des tireurs : ses tireurs l'attaquent à
+distance et lui tient sa place (AI-ATTACK), au lieu de marcher sous leur feu.
+Mesuré avec les Tercios d'avant les groupes simples (8 graines) : contre
+joueur-4 (des Tercios arrêtés qui tirent), 9 victoires sur 16 au lieu de 5 ;
+contre l'IA sans ce réglage, 22 sur 32 ; joueur-1 à 3 inchangés.")
+
+(defun fire-instead-p (regiment enemy)
+  "Vrai si REGIMENT laisse ses tireurs attaquer ENEMY (*AI-FIRE-AT-ARMED-GROUPS*)."
+  (let ((group (regiment-group regiment))
+        (enemy-group (regiment-group enemy)))
+    (and *ai-fire-at-armed-groups*
+         group enemy-group
+         (not (ranged-regiment-p regiment))
+         (group-shooters group)
+         (group-shooters enemy-group))))
+
 (defun ai-attack (commander battle regiment enemy)
-  "Lance REGIMENT sur ENEMY, sauf s'il l'attaque déjà. Lié, c'est tout son
-groupe qui attaque (GROUP-ATTACK) : à distance contre des tireurs (il s'arrête
-et rend le feu), au contact sinon."
-  (let* ((group (regiment-group regiment))
-         (melee (not (eq (regiment-role enemy) :shooters)))
-         (wanted (if melee
-                     (list :attack (regiment-index enemy) :melee)
-                     (list :attack (regiment-index enemy)))))
-    (unless (if group
-                (equal (group-orders group) wanted)
-                (eq enemy (target-of battle regiment)))
-      (if group
-          (group-attack group enemy melee)
-          (order-attack regiment enemy))
-      (incf (gethash (regiment-index regiment) (commander-attack-orders commander) 0)))))
+  "Lance REGIMENT sur ENEMY, sauf s'il l'attaque déjà ; ou, s'il laisse le feu à
+ses tireurs (FIRE-INSTEAD-P), ceux de son groupe qui n'ont pas de cible."
+  (flet ((attack (r)
+           (unless (eq enemy (target-of battle r))
+             (order-attack r enemy)
+             (incf (gethash (regiment-index r) (commander-attack-orders commander) 0)))))
+    (if (fire-instead-p regiment enemy)
+        (dolist (shooter (group-shooters (regiment-group regiment)))
+          (when (and (ai-free-p shooter) (null (fighting-target battle shooter)))
+            (attack shooter)))
+        (attack regiment))))
 
 ;;; Places
 
@@ -455,6 +479,66 @@ derrière elle et n'en bougent plus jusqu'au contact (PLAN-RETIRED)."
                (if enemy
                    (ai-attack commander battle regiment enemy)
                    (go-to-place plan regiment))))))))
+
+(defun sleeve-place (battle regiment anchor &optional now)
+  "Place de REGIMENT dans son groupe, d'après celle où va le régiment ANCHOR
+(ses piques), ou avec NOW d'après celle où il est : (values x y front), ou NIL
+s'ils ne sont plus ensemble."
+  (let ((group (regiment-group regiment)))
+    (when (and group anchor (eq (regiment-group anchor) group))
+      (let* ((formation (regiment-formation anchor))
+             (facing (formation-facing formation))
+             (members (group-members group))
+             (places (group-places group)))
+        (multiple-value-bind (fx fy) (if now
+                                         (regiment-centroid anchor (battle-soldiers battle))
+                                         (values (formation-x formation) (formation-y formation)))
+          (multiple-value-bind (ax ay) (group-point 0f0 0f0 facing (nth (position anchor members) places))
+            (multiple-value-bind (x y)
+                (group-point (- fx ax) (- fy ay) facing (nth (position regiment members) places))
+              (values x y facing))))))))
+
+(defun ahead-of-anchor-p (battle regiment anchor)
+  "Vrai si REGIMENT a plus de *AI-LINE-LEAD* d'avance sur sa place auprès de ses
+piques ANCHOR, là où elles sont (une pente les ralentit) : il les attend."
+  (multiple-value-bind (x y facing) (sleeve-place battle regiment anchor t)
+    (and x
+         (multiple-value-bind (rx ry) (regiment-centroid regiment (battle-soldiers battle))
+           (> (+ (* (- rx x) (cos facing)) (* (- ry y) (sin facing))) *ai-line-lead*)))))
+
+(defun run-sleeve (commander battle plan regiment task)
+  "Tireurs groupés avec des piques : les marches des piques les portent
+(AI-MOVE). Ils attaquent l'ennemi le plus proche à portée (plus 10 m), s'il est
+assez près de leur place pour qu'ils ne le lâchent pas aussitôt
+(*AI-SCREEN-LEASH*) ; sinon ils la rejoignent, au pas de leurs piques : trop en
+avant d'elles (AHEAD-OF-ANCHOR-P), ils vont à leur place auprès d'elles, là où
+elles sont."
+  (let ((anchor (aref (battle-regiments battle) (getf task :anchor))))
+    (multiple-value-bind (x y facing) (sleeve-place battle regiment anchor)
+      (when x
+        (let ((target (fighting-target battle regiment))
+              (reach (attack-reach (stats-primary (regiment-stats regiment)))))
+          (flet ((back ()
+                   (if (ahead-of-anchor-p battle regiment anchor)
+                       (multiple-value-bind (cx cy) (sleeve-place battle regiment anchor t)
+                         (unless (sent-to-p regiment cx cy facing)
+                           (order-move regiment cx cy facing)))
+                       (unless (sent-to-p regiment x y facing)
+                         (order-move regiment x y facing)))))
+            (cond ((and target (> (point-box-distance target x y) *ai-screen-leash*))
+                   (back))
+                  (target nil)
+                  (t
+                   (let ((enemy (loop with best = nil and best-gap = (+ reach 10f0)
+                                      for other in (plan-enemies battle (regiment-side regiment))
+                                      for gap = (box-gap regiment other)
+                                      when (and (< gap best-gap)
+                                                (<= (point-box-distance other x y) *ai-screen-leash*))
+                                        do (setf best other best-gap gap)
+                                      finally (return best))))
+                     (if enemy
+                         (ai-attack commander battle regiment enemy)
+                         (back)))))))))))
 
 (defun run-guard (commander battle plan regiment)
   (drop-lost-target battle regiment)

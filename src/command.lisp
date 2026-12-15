@@ -12,9 +12,9 @@
 ;;; sans glisser, front dans le sens de la marche. Ctrl + clic droit : en ligne,
 ;;; les régiments choisis côte à côte centrés sur ce point (COMMAND-LINE), dans
 ;;; l'ordre où ils sont de gauche à droite ; glisser choisit aussi le front.
-;;; L : lie les régiments choisis en un groupe, qui bouge comme un seul corps
-;;; (groups.lisp), ou délie leur groupe ; G : disposition suivante du groupe
-;;; (Tercio). T : halte sur place. E : exercice suivant (carré pour les piques, exercices
+;;; L : groupe les régiments choisis : une marche ou une halte donnée à l'un
+;;; d'eux replace tout le groupe, positions relatives gardées (groups.lisp) ; L
+;;; sur un groupe le défait. T : halte sur place. E : exercice suivant (carré pour les piques, exercices
 ;;; de tir pour les tireurs). P : posture suivante.
 ;;;
 ;;; Les fonctions d'ordre prennent la bataille et des coordonnées du monde, sans
@@ -90,27 +90,14 @@ moins de *PICK-RADIUS*, ou NIL."
     (setf (command-selection command)
           (remove-if-not (lambda (k) (and (< k (length regiments))
                                           (commandable-p (aref regiments k))))
-                         ;; Choisir un régiment lié choisit tout son groupe.
-                         (let ((indices '()))
-                           (dolist (k (command-selection command) (nreverse indices))
-                             (dolist (j (if (< k (length regiments))
-                                            (linked-indices (aref regiments k))
-                                            (list k)))
-                               (pushnew j indices))))))
+                         (command-selection command)))
     (mapcar (lambda (k) (aref regiments k)) (command-selection command))))
-
-(defun linked-indices (regiment)
-  "Indices des régiments du groupe de REGIMENT, ou le sien seul."
-  (let ((group (regiment-group regiment)))
-    (if group
-        (mapcar #'regiment-index (group-members group))
-        (list (regiment-index regiment)))))
 
 ;;; Ordres
 
 (defun move-places (battle regiments x y &optional facing)
   "Places d'une marche de REGIMENTS vers X, Y : liste de (régiment x y front).
-Chaque unité (un groupe de régiments liés, ou un régiment seul, COMMAND-UNITS)
+Chaque unité (un groupe de régiments, ou un régiment seul, COMMAND-UNITS)
 garde sa place par rapport à leur centre commun, qui va en X, Y ; fronts vers
 FACING (radians) s'il est donné, la disposition tournant d'autant ; sinon dans
 le sens de la marche. Un groupe replace ses régiments à leurs places."
@@ -201,13 +188,10 @@ vers FACING s'il est donné, sinon dans le sens de la marche."
           (setf (group-facing unit) facing))))))
 
 (defun command-attack (regiments target &optional melee)
-  "Lance REGIMENTS sur TARGET : un groupe en un seul corps (GROUP-ATTACK), un
-régiment seul comme avant. Des tireurs attaquent à distance, sauf avec MELEE
-(Ctrl) : au contact."
-  (dolist (unit (command-units regiments))
-    (if (typep unit 'regiment-group)
-        (group-attack unit target melee)
-        (order-attack unit target :melee melee))))
+  "Lance chacun de REGIMENTS sur TARGET, groupé ou non. Des tireurs attaquent à
+distance, sauf avec MELEE (Ctrl) : au contact."
+  (dolist (regiment regiments)
+    (order-attack regiment target :melee melee)))
 
 (defun command-halt (battle regiments)
   "Arrête REGIMENTS où ils sont, front inchangé ; un groupe se reforme à ses
@@ -280,9 +264,10 @@ nombres, mots-clés), pour qu'il s'écrive et se relise tel quel :
   (:stance indice posture)
   (:place indice x y orientation)         ORDER-MOVE d'un seul régiment (R)
   (:charge camps)                         ORDER-CHARGE (C)
-  (:link indices)                         LINK-REGIMENTS (L, groups.lisp)
-  (:unlink indices)                       UNLINK-REGIMENTS
-  (:disposition indices disposition)      SET-GROUP-DISPOSITION (G), groupe du premier"
+  (:link indices)                         GROUP-REGIMENTS (L, groups.lisp)
+  (:unlink indices)                       UNGROUP-REGIMENTS
+  (:disposition indices disposition)      ancien ordre (Tercio), sans effet : les
+                                          replays d'avant les groupes se relisent"
   (let ((regiments (battle-regiments battle)))
     (flet ((pick (indices) (mapcar (lambda (k) (aref regiments k)) indices)))
       (destructuring-bind (kind &rest args) spec
@@ -301,13 +286,9 @@ nombres, mots-clés), pour qu'il s'écrive et se relise tel quel :
           (:place (destructuring-bind (index x y facing) args
                     (order-move (aref regiments index) x y facing)))
           (:charge (order-charge battle :sides (first args)))
-          (:link (link-regiments battle (pick (first args))))
-          (:unlink (unlink-regiments battle (pick (first args))))
-          (:disposition (destructuring-bind (indices disposition) args
-                          (let ((group (regiment-group (aref regiments (first indices)))))
-                            (when group
-                              (set-group-disposition group disposition
-                                                     (battle-soldiers battle)))))))))))
+          (:link (group-regiments battle (pick (first args))))
+          (:unlink (ungroup-regiments battle (pick (first args))))
+          (:disposition nil))))))
 
 (defun player-order (battle spec)
   "Exécute l'ordre SPEC du joueur et l'inscrit au journal de BATTLE, avec le tick
@@ -355,12 +336,11 @@ où il prend effet (avant ce tick)."
                 (cond ((not (and regiment (commandable-p regiment)))
                        (unless shift (setf (command-selection command) nil)))
                       (shift
-                       (let ((k (regiment-index regiment))
-                             (linked (linked-indices regiment)))
+                       (let ((k (regiment-index regiment)))
                          (setf (command-selection command)
                                (if (member k (command-selection command))
-                                   (set-difference (command-selection command) linked)
-                                   (append linked (command-selection command))))))
+                                   (remove k (command-selection command))
+                                   (cons k (command-selection command))))))
                       (t (setf (command-selection command)
                                (list (regiment-index regiment))))))))))
     ;; Bouton droit : l'ordre, au point enfoncé ; glisser choisit l'orientation.
@@ -389,7 +369,7 @@ où il prend effet (avant ce tick)."
     (let ((regiments (selected-regiments command battle)))
       (when (and regiments (key-pressed-p :key-t))
         (player-order battle (list :halt (mapcar #'regiment-index regiments))))
-      ;; L : lie les régiments choisis, ou délie leur groupe s'ils en forment un.
+      ;; L : groupe les régiments choisis, ou défait leur groupe s'ils en forment un.
       (when (and regiments (key-pressed-p :key-l))
         (let ((indices (mapcar #'regiment-index regiments))
               (group (regiment-group (first regiments))))
@@ -397,12 +377,6 @@ où il prend effet (avant ce tick)."
                  (player-order battle (list :unlink indices)))
                 ((rest regiments)
                  (player-order battle (list :link indices))))))
-      ;; G : disposition suivante de chaque groupe choisi (groups.lisp).
-      (when (key-pressed-p :key-g)
-        (dolist (unit (command-units regiments))
-          (when (typep unit 'regiment-group)
-            (player-order battle (list :disposition (linked-indices (first (group-members unit)))
-                                       (next-disposition unit))))))
       (when (key-pressed-p :key-e)
         (dolist (regiment regiments)
           (when (drill-choices regiment)
@@ -443,7 +417,7 @@ où il prend effet (avant ce tick)."
                   (draw-line x3 y3 x4 y4 color)
                   (draw-line x4 y4 x1 y1 color))))))))))
 
-(defparameter *group-color* '(255 200 90 200) "Contour d'un groupe de régiments liés.")
+(defparameter *group-color* '(255 200 90 200) "Contour d'un groupe de régiments.")
 
 (defun draw-group-outline (group soldiers camera)
   "Contour en tirets d'un groupe : le rectangle de tous les soldats de ses
@@ -475,10 +449,8 @@ régiments qui tiennent, dans le repère du groupe."
                                        *group-color*))))))))
 
 (defun shown-orders (regiment)
-  "Ordre de REGIMENT tel qu'on le montre : l'attaque de son groupe s'il en a une."
-  (let ((group (regiment-group regiment)))
-    (or (and group (group-active-p regiment) (group-orders group))
-        (regiment-orders regiment))))
+  "Ordre de REGIMENT tel qu'on le montre."
+  (regiment-orders regiment))
 
 (defun draw-order-line (regiment battle camera)
   "Trait du régiment vers son ordre : le point de marche, ou le régiment attaqué."
@@ -573,9 +545,7 @@ régiments qui tiennent, dans le repère du groupe."
       (:move "marche")
       (:attack (format nil "attaque ~a~:[ à distance~; au contact~]"
                        (regiment-name (aref (battle-regiments battle) (second orders)))
-                       (or (eq (third orders) :melee) (not (ranged-regiment-p regiment))
-                           (and (regiment-group regiment) (group-orders (regiment-group regiment))
-                                (null (group-shooters (regiment-group regiment)))))))
+                       (or (eq (third orders) :melee) (not (ranged-regiment-p regiment)))))
       (:retreat "repli")
       (t "en place"))))
 
@@ -584,8 +554,7 @@ régiments qui tiennent, dans le repère du groupe."
   (let* ((key (list (regiment-alive regiment) (round (regiment-morale regiment))
                     (round (* 10 (regiment-disorder regiment)))
                     (shown-orders regiment) (regiment-drill regiment) (regiment-stance regiment)
-                    (and (regiment-group regiment) (group-disposition (regiment-group regiment)))
-                    (round (* 100 (regiment-support regiment)))))
+                    (and (regiment-group regiment) t)))
          (cached (gethash (regiment-index regiment) (command-panel command))))
     (if (and cached (equal (car cached) key))
         (cdr cached)
@@ -596,12 +565,7 @@ régiments qui tiennent, dans le repère du groupe."
                             (order-text regiment battle)
                             (or (cdr (assoc (regiment-drill regiment) *drill-names*)) "")
                             (or (cdr (assoc (regiment-stance regiment) *stance-names*)) "")
-                            (let ((group (regiment-group regiment)))
-                              (and group (format nil "~a, soutien ~d %"
-                                                 (case (group-disposition group)
-                                                   (:tercio "Tercio") (:shelter "abri")
-                                                   (t "lié"))
-                                                 (round (* 100 (regiment-support regiment)))))))))
+                            (and (regiment-group regiment) "groupé"))))
           (setf (gethash (regiment-index regiment) (command-panel command)) (cons key text))
           text))))
 

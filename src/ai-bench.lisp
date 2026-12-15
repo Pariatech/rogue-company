@@ -86,9 +86,8 @@ ses régiments ne sont pas débandés."
         (case kind
           ((:move :line :halt :link) (every #'fit (first args)))
           (:unlink t)
-          ;; Une disposition s'applique au groupe du premier régiment, s'il en a un.
-          (:disposition (and (fit (first (first args)))
-                             (regiment-group (aref regiments (first (first args))))))
+          ;; L'ancien Tercio : sans effet (EXECUTE-ORDER).
+          (:disposition nil)
           (:attack (and (every #'fit (first args)) (alive (second args))))
           ((:drill :stance :place) (fit (first args)))
           (t nil))))))

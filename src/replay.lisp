@@ -23,7 +23,8 @@
   "Seules fonctions qu'une recette lue d'un fichier peut appeler.")
 
 (defparameter *replay-orders* '(:move :line :attack :halt :drill :stance :place :charge :link :unlink :disposition)
-  "Seuls ordres qu'un fichier de replay peut contenir (EXECUTE-ORDER).")
+  "Seuls ordres qu'un fichier de replay peut contenir (EXECUTE-ORDER). :LINK et
+:UNLINK groupent et dégroupent ; :DISPOSITION, l'ancien Tercio, est sans effet.")
 
 (defclass replay ()
   ((recipe :initarg :recipe :reader replay-recipe)

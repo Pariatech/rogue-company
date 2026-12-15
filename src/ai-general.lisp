@@ -20,10 +20,11 @@
 ;;; - :GUARD : la mêlée à pied la plus à gauche et la plus à droite, au bout de
 ;;;   la ligne, un peu en retrait ;
 ;;; - :RESERVE : la mêlée à pied qui reste, derrière le centre ;
-;;; - :SLEEVE (avec *AI-USE-TERCIO*) : les tireurs liés à un régiment de piques
-;;;   de la ligne, au plus *AI-SLEEVES-PER-PIKE* par piques, en Tercio
-;;;   (groups.lisp) : ils n'ont pas de tâche à eux, leur groupe les porte, et la
-;;;   ligne compte le Tercio entier pour sa largeur (AI-FORM-TERCIOS) ;
+;;; - :SLEEVE (avec *AI-USE-GROUPS*) : les tireurs groupés avec un régiment de
+;;;   piques de la ligne, au plus *AI-SHOOTERS-PER-PIKE* par piques, sur ses
+;;;   ailes (groups.lisp, AI-FORM-GROUPS) : les marches de leurs piques les
+;;;   portent, ils tirent de leur place (RUN-SLEEVE), et la ligne compte le
+;;;   groupe entier pour sa largeur ;
 ;;; - :WING : la cavalerie, sur l'aile de son côté, au-delà des gardes
 ;;;   (*AI-WING-OFFSET*), un peu en retrait ; elle attend une occasion
 ;;;   (ai-tasks.lisp). Sans *AI-USE-WINGS*, :FREE : le choix glouton (ai.lisp).
@@ -52,19 +53,16 @@ mètres : la place des gardes, et de l'air.")
 
 (defparameter *ai-wing-setback* 15f0 "Retrait de la cavalerie derrière la ligne, en mètres.")
 
-(defparameter *ai-use-tercio* t
-  "Vrai : le général lie chaque régiment de piques de la ligne aux tireurs les
-plus proches en Tercio (AI-FORM-TERCIOS) au lieu de les mettre en écran.
-Mesuré, avec *AI-TERCIO-SHELTER* : contre l'IA sans Tercio 17 victoires sur 32 ;
-contre joueur-1 et joueur-2, 11 sur 16 (10 sans Tercio) ; contre joueur-3, une
-bataille au Tercio, 15 sur 16 (10 sans).")
+(defparameter *ai-use-groups* t
+  "Vrai : le général groupe chaque régiment de piques de la ligne avec les
+tireurs les plus proches, sur ses ailes (AI-FORM-GROUPS), au lieu de les mettre
+en écran.")
 
-(defparameter *ai-tercio-shelter* t
-  "Vrai : à l'assaut, les manches des Tercios de l'IA se rangent derrière leurs
-piques (GROUP-SHELTER-P).")
+(defparameter *ai-shooters-per-pike* 2
+  "Régiments de tireurs qu'un régiment de piques prend au plus dans son groupe.")
 
-(defparameter *ai-sleeves-per-pike* 2
-  "Régiments de tireurs qu'un régiment de piques prend au plus en Tercio.")
+(defparameter *ai-group-gap* 2f0
+  "Intervalle, en mètres, entre les piques et chaque aile de tireurs de leur groupe.")
 
 (defclass ai-plan ()
   ((origin-x :initarg :origin-x :accessor plan-origin-x :type single-float)
@@ -162,20 +160,40 @@ ligne, tâche de chaque régiment."))
     (multiple-value-bind (bx by) (regiment-centroid b soldiers)
       (sqrt (+ (expt (- ax bx) 2) (expt (- ay by) 2))))))
 
-(defun ai-form-tercios (battle side line shooters)
-  "Lie chaque régiment de piques de LINE à ses tireurs en Tercio et renvoie les
-tireurs ainsi liés, alist tireurs -> piques. Un tireur garde ses piques tant
-qu'elles sont dans la ligne ; les autres vont aux piques les plus proches qui en
-ont moins de *AI-SLEEVES-PER-PIKE* (à défaut les plus proches). Un groupe se
-refait quand ce qui en tient change, jamais tant qu'un de ses régiments se bat.
-Les groupes du camp sans piques de la ligne se défont."
+(defun ai-group-places (pike shooters)
+  "Places du groupe de PIKE et de ses SHOOTERS, autour des piques : les tireurs
+sur les ailes, le premier à gauche puis en alternant, *AI-GROUP-GAP* entre deux
+régiments, premiers rangs alignés sur ceux des piques. Liste de (en-avant .
+vers-la-droite), dans l'ordre (PIKE . SHOOTERS)."
+  (let ((front (regiment-half-depth pike))
+        (left (* 0.5f0 (regiment-front-width pike)))
+        (right (* 0.5f0 (regiment-front-width pike))))
+    (cons (cons 0f0 0f0)
+          (loop for regiment in shooters
+                for k from 0
+                for width = (regiment-front-width regiment)
+                for forward = (- front (regiment-half-depth regiment))
+                collect (if (evenp k)
+                            (prog1 (cons forward (- (+ left *ai-group-gap* (* 0.5f0 width))))
+                              (incf left (+ *ai-group-gap* width)))
+                            (prog1 (cons forward (+ right *ai-group-gap* (* 0.5f0 width)))
+                              (incf right (+ *ai-group-gap* width))))))))
+
+(defun ai-form-groups (battle side line shooters)
+  "Groupe chaque régiment de piques de LINE avec ses tireurs, sur ses ailes
+(AI-GROUP-PLACES), et renvoie les tireurs ainsi groupés, alist tireurs ->
+piques. Un tireur garde ses piques tant qu'elles sont dans la ligne ; les autres
+vont aux piques les plus proches qui en ont moins de *AI-SHOOTERS-PER-PIKE* (à
+défaut les plus proches). Un groupe se refait quand ce qui en tient change,
+jamais tant qu'un de ses régiments se bat ; refait, il se range autour de ses
+piques. Les groupes du camp sans piques de la ligne se défont."
   (let ((soldiers (battle-soldiers battle))
         (assignment '()))
     (dolist (group (copy-list (battle-groups battle)))
       (let ((members (group-members group)))
         (when (and (= (regiment-side (first members)) side)
                    (notany (lambda (r) (member r line)) members))
-          (unlink-regiments battle members))))
+          (ungroup-regiments battle members))))
     (when line
       (let ((loose '()))
         (dolist (regiment shooters)
@@ -188,28 +206,33 @@ Les groupes du camp sans piques de la ligne se défont."
           (let* ((by-distance (sort (copy-list line) #'<
                                     :key (lambda (p) (regiment-distance regiment p soldiers))))
                  (pike (or (find-if (lambda (p) (< (count p assignment :key #'cdr)
-                                                   *ai-sleeves-per-pike*))
+                                                   *ai-shooters-per-pike*))
                                     by-distance)
                            (first by-distance))))
             (push (cons regiment pike) assignment))))
       (dolist (pike line)
-        (let* ((wanted (cons pike (mapcar #'car (remove pike assignment :key #'cdr :test-not #'eq))))
+        (let* ((sleeves (mapcar #'car (remove pike assignment :key #'cdr :test-not #'eq)))
+               (wanted (cons pike sleeves))
                (group (regiment-group pike))
                (standing (and group (remove-if-not #'fighting-p (group-members group)))))
           (unless (or (and (null (rest wanted)) (null group))
                       (and group (null (set-exclusive-or standing wanted))))
             (when (every #'ai-free-p wanted)
-              (let ((new (link-regiments battle wanted)))
+              (let ((new (group-regiments battle wanted)))
                 (when new
-                  (setf (group-shelter-p new) *ai-tercio-shelter*)
-                  (set-group-disposition new :tercio soldiers))))))))
-    ;; Seuls comptent les tireurs vraiment liés à leurs piques.
+                  ;; Rangé autour des piques, qui ne bougent pas.
+                  (let ((facing (formation-facing (regiment-formation pike))))
+                    (setf (group-places new) (ai-group-places pike sleeves)
+                          (group-facing new) facing)
+                    (multiple-value-bind (px py) (regiment-centroid pike soldiers)
+                      (order-group-move new px py facing))))))))))
+    ;; Seuls comptent les tireurs vraiment groupés avec leurs piques.
     (remove-if-not (lambda (entry) (eq (regiment-group (car entry)) (regiment-group (cdr entry))))
                    assignment)))
 
 (defun line-extent (regiment)
   "(values gauche droite) de la place de ligne de REGIMENT autour de son centre
-: son front, ou celui de tout son Tercio."
+: son front, ou celui de tout son groupe."
   (let ((group (regiment-group regiment)))
     (if group
         (multiple-value-bind (left right) (group-lateral-extent group)
@@ -233,7 +256,7 @@ Les groupes du camp sans piques de la ligne se défont."
          (shooters (remove-if-not (lambda (r) (eq (regiment-role r) :shooters)) mine))
          (line (funcall by-lateral (if pikes pikes foot)))
          (others (funcall by-lateral (if pikes foot nil)))
-         (sleeves (and *ai-use-tercio* pikes (ai-form-tercios battle side line shooters)))
+         (sleeves (and *ai-use-groups* pikes (ai-form-groups battle side line shooters)))
          (shooters (remove-if (lambda (r) (assoc r sleeves)) shooters))
          (extents (mapcar (lambda (r) (multiple-value-list (line-extent r))) line))
          (widths (mapcar (lambda (e) (- (second e) (first e))) extents))
@@ -258,7 +281,7 @@ Les groupes du camp sans piques de la ligne se défont."
                         :lateral (first (sort (copy-list slots) #'<
                                               :key (lambda (slot) (abs (- slot lateral))))))
                   (list :kind :free)))))
-    ;; Les manches des Tercios : leur groupe les porte.
+    ;; Les tireurs groupés avec des piques : leur groupe les porte.
     (loop for (regiment . pike) in sleeves
           do (setf (gethash (regiment-index regiment) tasks)
                    (list :kind :sleeve :anchor (regiment-index pike))))
