@@ -83,14 +83,19 @@ fronts compris (REGIMENT-FRONT-WIDTH)."
     (values left right)))
 
 (defun regiment-half-depth (regiment)
-  "Demi-profondeur de REGIMENT en formation, en mètres."
-  (* 0.5f0 (max 0 (1- (regiment-depth regiment)))
-     (formation-spacing (regiment-formation regiment))))
+  "Demi-profondeur de REGIMENT en formation, en mètres : celle de ses rangs voulus
+(FORMATION-DENSE-FILES), même avant qu'il se soit reformé."
+  (let* ((formation (regiment-formation regiment))
+         (alive (max 1 (regiment-alive regiment)))
+         (depth (ceiling alive (formation-dense-files formation alive))))
+    (* 0.5f0 (max 0 (1- depth)) (formation-spacing formation))))
 
 (defun regiment-front-width (regiment)
-  "Largeur du front de REGIMENT en formation, en mètres."
+  "Largeur du front de REGIMENT en formation, en mètres : celle de ses rangs
+voulus, même avant qu'il se soit reformé."
   (let ((formation (regiment-formation regiment)))
-    (+ 1f0 (formation-width formation (formation-files formation (max 1 (regiment-alive regiment)))))))
+    (+ 1f0 (formation-width formation
+                            (formation-dense-files formation (max 1 (regiment-alive regiment)))))))
 
 (defun group-shooters (group)
   "Régiments de tireurs du groupe qui tiennent."

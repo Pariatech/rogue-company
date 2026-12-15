@@ -90,6 +90,7 @@ ses régiments ne sont pas débandés."
           (:formation (and (fit (first (first args)))
                            (regiment-group (aref regiments (first (first args))))))
           (:deploy (every #'fit (first args)))
+          (:ranks (fit (first args)))
           ;; L'ancien Tercio : sans effet (EXECUTE-ORDER).
           (:disposition nil)
           (:attack (and (every #'fit (first args)) (alive (second args))))
@@ -136,7 +137,7 @@ orientations tournés d'un demi-tour autour du centre."
         (:attack (destructuring-bind (indices target &rest mode) args
                    (list* :attack (mapcar #'idx indices) (idx target) mode)))
         (:halt (list :halt (mapcar #'idx (first args))))
-        ((:drill :stance) (list kind (idx (first args)) (second args)))
+        ((:drill :stance :ranks) (list kind (idx (first args)) (second args)))
         (:place (destructuring-bind (index x y facing) args
                   (list :place (idx index) (- x) (- y) (turn facing))))))))
 

@@ -22,7 +22,7 @@
 (defparameter *replay-builders* '(make-demo-battle make-ai-battle)
   "Seules fonctions qu'une recette lue d'un fichier peut appeler.")
 
-(defparameter *replay-orders* '(:move :line :attack :halt :drill :stance :place :charge :link :unlink :formation :deploy :disposition)
+(defparameter *replay-orders* '(:move :line :attack :halt :drill :stance :place :charge :link :unlink :formation :ranks :deploy :disposition)
   "Seuls ordres qu'un fichier de replay peut contenir (EXECUTE-ORDER). :LINK et
 :UNLINK groupent et dégroupent, :FORMATION range un groupe, :DEPLOY pose les régiments au déploiement ; :DISPOSITION, l'ancien Tercio, est sans effet.")
 

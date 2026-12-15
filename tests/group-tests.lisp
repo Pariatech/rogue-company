@@ -198,3 +198,15 @@ rodeleros derrière : quatre rouges face à l'est, groupés (0 1 3 4)."
     (is (equal '((:link (0 1)) (:formation (0 1) :tercio))
                (map 'list #'cdr (rogue-company::battle-order-log b)))
         "deux ordres au journal")))
+
+(test ranks-change-relayouts-a-formed-group
+  "Des piques plus profondes, donc moins larges : en Tercio, les tireurs se
+rapprochent d'elles."
+  (let ((b (formation-battle)))
+    (rogue-company::player-order b '(:formation (0 1 3 4) :tercio))
+    (let ((before (cdr (place-of b 1)))
+          (ranks (rogue-company::formation-ranks
+                  (rogue-company::regiment-formation (first (regiments b))))))
+      (rogue-company::player-order b (list :ranks 0 (* 2 ranks)))
+      (is (< (cdr (place-of b 1)) (- before 3)))
+      (is (near (front-of b 0) (front-of b 1) 0.01) "premiers rangs toujours alignés"))))

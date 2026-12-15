@@ -217,3 +217,34 @@ zone ; le tout se rejoue depuis le journal."
                     (rogue-company::regiment-centroid (aref (rogue-company::battle-regiments again) 0)
                                                       (rogue-company::battle-soldiers again))
                     1.0)))))))
+
+;;; Rangs
+
+(test rank-buttons-change-the-depth
+  (let* ((b (command-battle))
+         (pikes (first (regiments b)))
+         (formation (rogue-company::regiment-formation pikes))
+         (before (rogue-company::formation-ranks formation)))
+    (rogue-company::press-group-button b (list pikes) :more-ranks)
+    (is (= (1+ before) (rogue-company::formation-ranks formation)))
+    (is (= (ceiling 225 (1+ before)) (rogue-company::formation-fixed-files formation))
+        "moins de files d'autant")
+    (rogue-company::press-group-button b (list pikes) :fewer-ranks)
+    (rogue-company::press-group-button b (list pikes) :fewer-ranks)
+    (is (= (1- before) (rogue-company::formation-ranks formation)))
+    (is (equal (list :ranks 0 (1- before)) (cdr (aref (rogue-company::battle-order-log b) 2)))
+        "au journal, en nombre de rangs")
+    (run-ticks b 300)
+    (is (= (1- before) (rogue-company::regiment-depth pikes)) "reformé")))
+
+(test ranks-stay-within-bounds-and-drills
+  (let* ((b (command-battle))
+         (shooters (second (regiments b)))
+         (formation (rogue-company::regiment-formation shooters)))
+    (rogue-company::set-regiment-ranks b shooters 1)
+    (rogue-company::press-group-button b (list shooters) :fewer-ranks)
+    (is (= 1 (rogue-company::formation-ranks formation)) "un rang au moins")
+    (rogue-company::set-regiment-drill shooters :volley)
+    (let ((ranks (rogue-company::formation-ranks formation)))
+      (rogue-company::press-group-button b (list shooters) :more-ranks)
+      (is (= ranks (rogue-company::formation-ranks formation)) "la salve fixe ses rangs"))))

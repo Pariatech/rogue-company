@@ -17,8 +17,9 @@
 ;;; sur un groupe le défait. Ctrl (ou Cmd) + 1 à 9 : la sélection va sur ce
 ;;; chiffre et, de deux régiments ou plus, en forme un groupe (places prises
 ;;; là, gardées ensuite) ; 1 à 9 la rappelle (Maj : l'ajoute), deux fois de suite centre la
-;;; caméra dessus. Avec deux régiments ou plus choisis, une barre de boutons en
-;;; bas à droite : Grouper / Dégrouper, et les formations du groupe (Libre,
+;;; caméra dessus. Une barre de boutons en bas à droite : Rangs - et Rangs +
+;;; (un rang de moins ou de plus à chaque régiment choisi), et avec deux
+;;; régiments ou plus choisis, Grouper / Dégrouper, et les formations du groupe (Libre,
 ;;; Ligne, Deux lignes, Tercio, Colonne ; groups.lisp), qui groupent d'abord la
 ;;; sélection au besoin. T : halte sur place. E : exercice suivant (carré pour les piques, exercices
 ;;; de tir pour les tireurs). P : posture suivante.
@@ -224,6 +225,32 @@ places autour de son centre."
            '(nil :square))
           (t nil))))
 
+(defparameter *max-ranks* 32 "Rangs d'un régiment au plus (SET-REGIMENT-RANKS).")
+
+(defun max-ranks (regiment)
+  (max 1 (min *max-ranks* (regiment-alive regiment))))
+
+(defun ranks-adjustable-p (regiment)
+  "Vrai si le joueur peut changer les rangs de REGIMENT : pas aux exercices qui
+fixent la profondeur (salve, feu par rang, salvée) ni en carré."
+  (not (member (regiment-drill regiment) '(:volley :fire-by-rank :salvo :square))))
+
+(defun set-regiment-ranks (battle regiment ranks)
+  "Met REGIMENT sur RANKS rangs (de 1 à MAX-RANKS), files refaites d'autant, puis
+reformation ; dans un groupe en formation prédéfinie, le groupe se range à
+nouveau (SET-GROUP-FORMATION), ses largeurs ayant changé."
+  (when (ranks-adjustable-p regiment)
+    (let ((ranks (max 1 (min (max-ranks regiment) ranks)))
+          (formation (regiment-formation regiment)))
+      (setf (formation-ranks formation) ranks
+            (formation-fixed-files formation) (ceiling (max 1 (regiment-alive regiment)) ranks)
+            (regiment-reform-pending-p regiment) t
+            (regiment-slots-dirty-p regiment) t)
+      (let ((group (regiment-group regiment)))
+        (when (and group (not (eq (group-formation group) :free)))
+          (set-group-formation group (group-formation group) (battle-soldiers battle))))))
+  regiment)
+
 (defun set-regiment-drill (regiment drill)
   "Passe REGIMENT à l'exercice DRILL : rangs et files refaits comme à sa création
 (ADD-REGIMENT), puis reformation."
@@ -281,6 +308,7 @@ nombres, mots-clés), pour qu'il s'écrive et se relise tel quel :
   (:link indices)                         GROUP-REGIMENTS (L, groups.lisp)
   (:unlink indices)                       UNGROUP-REGIMENTS
   (:formation indices formation)          SET-GROUP-FORMATION, groupe du premier
+  (:ranks indice rangs)                   SET-REGIMENT-RANKS (boutons Rangs - / +)
   (:deploy indices x0 y0 x1 y1)           DEPLOY-REGIMENTS (déploiement, deployment.lisp)
   (:disposition indices disposition)      ancien ordre (Tercio), sans effet : les
                                           replays d'avant les groupes se relisent"
@@ -308,6 +336,8 @@ nombres, mots-clés), pour qu'il s'écrive et se relise tel quel :
                         (let ((group (regiment-group (aref regiments (first indices)))))
                           (when (and group (member formation *group-formations*))
                             (set-group-formation group formation (battle-soldiers battle))))))
+          (:ranks (destructuring-bind (index ranks) args
+                    (set-regiment-ranks battle (aref regiments index) ranks)))
           (:deploy (destructuring-bind (indices x0 y0 x1 y1) args
                      (deploy-regiments battle indices x0 y0 x1 y1)))
           (:disposition nil))))))
@@ -366,26 +396,39 @@ forment pas déjà un groupe."
         (player-order battle (list :link indices)))
       (player-order battle (list :formation indices formation)))))
 
+(defparameter *rank-buttons* '((:fewer-ranks "Rangs -") (:more-ranks "Rangs +"))
+  "Boutons des rangs, avant ceux du groupe : un rang de moins ou de plus à chaque
+régiment choisi (SET-REGIMENT-RANKS).")
+
+(defun bar-buttons (regiments)
+  "Boutons de la barre pour REGIMENTS : les rangs dès un régiment choisi, le
+groupe et ses formations dès deux."
+  (cond ((rest regiments) (append *rank-buttons* *group-buttons*))
+        (regiments *rank-buttons*)))
+
 (defun group-button-label (kind regiments)
-  (if (eq kind :group)
-      (if (selection-group regiments) "Dégrouper" "Grouper")
-      (second (assoc kind *group-buttons*))))
+  (case kind
+    (:group (if (selection-group regiments) "Dégrouper" "Grouper"))
+    ((:fewer-ranks :more-ranks) (second (assoc kind *rank-buttons*)))
+    (t (second (assoc kind *group-buttons*)))))
 
 (defmacro do-group-buttons ((kind label x y width height) regiments &body body)
-  "Exécute BODY pour chaque bouton de la barre de groupe, de gauche à droite,
-avec sa place à l'écran. Rien sans au moins deux régiments choisis."
-  (let ((size (gensym)) (pad (gensym)) (total (gensym)) (regs (gensym)) (entry (gensym)))
-    `(let ((,regs ,regiments))
-       (when (rest ,regs)
+  "Exécute BODY pour chaque bouton de la barre (BAR-BUTTONS), de gauche à
+droite, avec sa place à l'écran. Rien sans régiment choisi."
+  (let ((size (gensym)) (pad (gensym)) (total (gensym)) (regs (gensym)) (entry (gensym))
+        (buttons (gensym)))
+    `(let* ((,regs ,regiments)
+            (,buttons (bar-buttons ,regs)))
+       (when ,buttons
          (let* ((,size (text-size *group-button-text*))
                 (,pad 10)
                 (,height (+ ,size 12))
                 (,y (- *window-height* (text-size 16) 20 ,height))
-                (,total (loop for ,entry in *group-buttons*
+                (,total (loop for ,entry in ,buttons
                               sum (+ (measure-text (group-button-label (first ,entry) ,regs) ,size)
                                      (* 2 ,pad) 6)))
                 (,x (- *window-width* 10 ,total)))
-           (dolist (,entry *group-buttons*)
+           (dolist (,entry ,buttons)
              (let* ((,kind (first ,entry))
                     (,label (group-button-label ,kind ,regs))
                     (,width (+ (measure-text ,label ,size) (* 2 ,pad))))
@@ -401,9 +444,16 @@ avec sa place à l'écran. Rien sans au moins deux régiments choisis."
   nil)
 
 (defun press-group-button (battle regiments kind)
-  (if (eq kind :group)
-      (toggle-group battle regiments)
-      (choose-group-formation battle regiments kind)))
+  (case kind
+    (:group (toggle-group battle regiments))
+    ((:fewer-ranks :more-ranks)
+     (dolist (regiment regiments)
+       (when (ranks-adjustable-p regiment)
+         (let ((ranks (+ (formation-ranks (regiment-formation regiment))
+                         (if (eq kind :more-ranks) 1 -1))))
+           (when (<= 1 ranks (max-ranks regiment))
+             (player-order battle (list :ranks (regiment-index regiment) ranks)))))))
+    (t (choose-group-formation battle regiments kind))))
 
 (defun draw-group-buttons (regiments)
   (let ((group (selection-group regiments))
@@ -750,15 +800,17 @@ régiments qui tiennent, dans le repère du groupe."
                     (round (* 10 (regiment-disorder regiment)))
                     (shown-orders regiment) (regiment-drill regiment) (regiment-stance regiment)
                     (and (regiment-group regiment) (group-formation (regiment-group regiment)))
+                    (formation-ranks (regiment-formation regiment))
                     (regiment-hotkey command regiment)))
          (cached (gethash (regiment-index regiment) (command-panel command))))
     (if (and cached (equal (car cached) key))
         (cdr cached)
-        (let ((text (format nil "~@[[~d] ~]~a : ~d/~d, moral ~d~:[~*~;, désordre ~,1f~] - ~a - ~a - ~a~@[ - ~a~]"
+        (let ((text (format nil "~@[[~d] ~]~a : ~d/~d, moral ~d~:[~*~;, désordre ~,1f~] - ~d rang~:p - ~a - ~a - ~a~@[ - ~a~]"
                             (regiment-hotkey command regiment)
                             (regiment-name regiment) (regiment-alive regiment)
                             (regiment-capacity regiment) (round (regiment-morale regiment))
                             (plusp (regiment-disorder regiment)) (regiment-disorder regiment)
+                            (formation-ranks (regiment-formation regiment))
                             (order-text regiment battle)
                             (or (cdr (assoc (regiment-drill regiment) *drill-names*)) "")
                             (or (cdr (assoc (regiment-stance regiment) *stance-names*)) "")
