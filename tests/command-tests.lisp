@@ -309,3 +309,21 @@ dernière cliquée."
     (rogue-company::box-select command '(0) nil)
     (rogue-company::box-select command '(1) t)
     (is (equal '(0 1) (sort (copy-list (rogue-company::command-selection command)) #'<)) "cadre + Ctrl")))
+
+(test grouping-takes-the-first-free-digit
+  "G (TOGGLE-GROUP) : le groupe prend le premier chiffre libre ; défait, il le
+rend."
+  (let* ((b (rogue-company::make-ai-battle))
+         (command (make-instance 'rogue-company::player-command))
+         (rs (regiments b)))
+    (setf (rogue-company::command-selection command) '(6))
+    (rogue-company::assign-hotkey command 1)
+    (rogue-company::toggle-group b (list (first rs) (second rs)) command)
+    (is (equal '(0 1) (sort (copy-list (aref (rogue-company::command-hotkeys command) 2)) #'<))
+        "le 1 est pris : le 2")
+    (rogue-company::choose-group-formation b (list (third rs) (fourth rs)) :line command)
+    (is (equal '(2 3) (sort (copy-list (aref (rogue-company::command-hotkeys command) 3)) #'<))
+        "un bouton de formation qui groupe : le 3")
+    (rogue-company::toggle-group b (list (first rs) (second rs)) command)
+    (is (null (aref (rogue-company::command-hotkeys command) 2)) "défait : le 2 est rendu")
+    (is (= 2 (rogue-company::free-hotkey command b)))))

@@ -12,9 +12,10 @@
 ;;; sans glisser, front dans le sens de la marche. Ctrl + clic droit : en ligne,
 ;;; les régiments choisis côte à côte centrés sur ce point (COMMAND-LINE), dans
 ;;; l'ordre où ils sont de gauche à droite ; glisser choisit aussi le front.
-;;; L : groupe les régiments choisis : une marche ou une halte donnée à l'un
-;;; d'eux replace tout le groupe, positions relatives gardées (groups.lisp) ; L
-;;; sur un groupe le défait. Ctrl (ou Cmd) + 1 à 9 : la sélection va sur ce
+;;; G (ou L) : groupe les régiments choisis, qui prennent le premier chiffre
+;;; libre ; une marche ou une halte donnée au groupe entier le replace,
+;;; positions relatives gardées (groups.lisp) ; G sur un groupe le défait (il
+;;; quitte son chiffre). Ctrl (ou Cmd) + 1 à 9 : la sélection va sur ce
 ;;; chiffre et, de deux régiments ou plus, en forme un groupe (places prises
 ;;; là, gardées ensuite) ; 1 à 9 la rappelle (Maj : l'ajoute), deux fois de suite centre la
 ;;; caméra dessus. Ctrl (ou Cmd) + A : tous les régiments. Une barre de boutons en bas à droite : Rangs - et Rangs +
@@ -394,22 +395,27 @@ où il prend effet (avant ce tick)."
          (= (length regiments) (length (group-members group)))
          group)))
 
-(defun toggle-group (battle regiments)
-  "Défait le groupe de REGIMENTS s'ils en forment un, sinon les groupe (deux au moins)."
+(defun toggle-group (battle regiments &optional command)
+  "Défait le groupe de REGIMENTS s'ils en forment un (ils quittent leur chiffre),
+sinon les groupe (deux au moins) : le groupe prend le premier chiffre libre.
+Sans COMMAND, les chiffres ne changent pas."
   (let ((indices (mapcar #'regiment-index regiments))
         (group (regiment-group (first regiments))))
     (cond ((and group (every (lambda (r) (eq (regiment-group r) group)) regiments))
-           (player-order battle (list :unlink indices)))
+           (player-order battle (list :unlink indices))
+           (when command (forget-hotkeys command regiments)))
           ((rest regiments)
-           (player-order battle (list :link indices))))))
+           (player-order battle (list :link indices))
+           (when command (hotkey-new-group command battle regiments))))))
 
-(defun choose-group-formation (battle regiments formation)
+(defun choose-group-formation (battle regiments formation &optional command)
   "Met REGIMENTS dans la formation FORMATION, après les avoir groupés s'ils ne
-forment pas déjà un groupe."
+forment pas déjà un groupe (qui prend alors le premier chiffre libre)."
   (when (rest regiments)
     (let ((indices (mapcar #'regiment-index regiments)))
       (unless (selection-group regiments)
-        (player-order battle (list :link indices)))
+        (player-order battle (list :link indices))
+        (when command (hotkey-new-group command battle regiments)))
       (player-order battle (list :formation indices formation)))))
 
 (defparameter *rank-buttons* '((:fewer-ranks "Rangs -") (:more-ranks "Rangs +"))
@@ -459,9 +465,9 @@ droite, avec sa place à l'écran. Rien sans régiment choisi."
       (return-from group-button-at kind)))
   nil)
 
-(defun press-group-button (battle regiments kind)
+(defun press-group-button (battle regiments kind &optional command)
   (case kind
-    (:group (toggle-group battle regiments))
+    (:group (toggle-group battle regiments command))
     ((:fewer-ranks :more-ranks)
      (dolist (regiment regiments)
        (when (ranks-adjustable-p regiment)
@@ -469,7 +475,7 @@ droite, avec sa place à l'écran. Rien sans régiment choisi."
                          (if (eq kind :more-ranks) 1 -1))))
            (when (<= 1 ranks (max-ranks regiment))
              (player-order battle (list :ranks (regiment-index regiment) ranks)))))))
-    (t (choose-group-formation battle regiments kind))))
+    (t (choose-group-formation battle regiments kind command))))
 
 (defun draw-group-buttons (regiments)
   (let ((group (selection-group regiments))
@@ -498,14 +504,38 @@ caractère) et pavé numérique.")
 (defparameter *hotkey-double-seconds* 0.4
   "Deux rappels du même chiffre en moins de ce temps centrent la caméra.")
 
-(defun assign-hotkey (command digit)
-  "Range la sélection de COMMAND sur DIGIT (1 à 9) ; une sélection vide le vide.
-Un régiment n'est que sur un chiffre : il quitte les autres."
-  (let ((hotkeys (command-hotkeys command))
-        (selection (command-selection command)))
+(defun store-hotkey (command digit indices)
+  "Range les régiments INDICES sur DIGIT (1 à 9), seuls ; vide, le vide. Un
+régiment n'est que sur un chiffre : il quitte les autres."
+  (let ((hotkeys (command-hotkeys command)))
     (dotimes (k (length hotkeys))
-      (setf (aref hotkeys k) (set-difference (aref hotkeys k) selection)))
-    (setf (aref hotkeys digit) (copy-list selection))))
+      (setf (aref hotkeys k) (set-difference (aref hotkeys k) indices)))
+    (setf (aref hotkeys digit) (copy-list indices))))
+
+(defun assign-hotkey (command digit)
+  "Range la sélection de COMMAND sur DIGIT (1 à 9) ; une sélection vide le vide."
+  (store-hotkey command digit (command-selection command)))
+
+(defun free-hotkey (command battle)
+  "Premier chiffre de 1 à 9 où aucun régiment commandable n'est rangé, ou NIL."
+  (loop for digit from 1 to 9
+        when (notany (lambda (k) (commandable-p (aref (battle-regiments battle) k)))
+                     (aref (command-hotkeys command) digit))
+          return digit))
+
+(defun hotkey-new-group (command battle regiments)
+  "Un groupe vient de se former de REGIMENTS : il prend le premier chiffre libre
+(FREE-HOTKEY), s'il en reste un."
+  (let ((digit (free-hotkey command battle)))
+    (when digit
+      (store-hotkey command digit (mapcar #'regiment-index regiments)))))
+
+(defun forget-hotkeys (command regiments)
+  "REGIMENTS quittent leur chiffre (leur groupe est défait)."
+  (let ((hotkeys (command-hotkeys command))
+        (indices (mapcar #'regiment-index regiments)))
+    (dotimes (k (length hotkeys))
+      (setf (aref hotkeys k) (set-difference (aref hotkeys k) indices)))))
 
 (defun recall-hotkey (command battle digit &optional add)
   "Choisit les régiments rangés sur DIGIT encore commandables (ADD : les ajoute à
@@ -620,7 +650,7 @@ les cartes."
     (when (mouse-button-pressed-p :mouse-button-left)
       (let ((button (group-button-at (selected-regiments command battle) (mouse-x) (mouse-y)))
             (card (card-at battle (mouse-x) (mouse-y))))
-        (cond (button (press-group-button battle (selected-regiments command battle) button))
+        (cond (button (press-group-button battle (selected-regiments command battle) button command))
               (card (click-card command battle camera card
                                 (cond (shift :range) (add :toggle))))
               (t (setf (command-left-press command) (cons (mouse-x) (mouse-y)))))))
@@ -664,9 +694,10 @@ les cartes."
     (let ((regiments (selected-regiments command battle)))
       (when (and regiments (key-pressed-p :key-t))
         (player-order battle (list :halt (mapcar #'regiment-index regiments))))
-      ;; L : groupe les régiments choisis, ou défait leur groupe s'ils en forment un.
-      (when (and regiments (key-pressed-p :key-l))
-        (toggle-group battle regiments))
+      ;; G (ou L) : groupe les régiments choisis, ou défait leur groupe s'ils en
+      ;; forment un.
+      (when (and regiments (or (key-pressed-p :key-g) (key-pressed-p :key-l)))
+        (toggle-group battle regiments command))
       (when (key-pressed-p :key-e)
         (dolist (regiment regiments)
           (when (drill-choices regiment)

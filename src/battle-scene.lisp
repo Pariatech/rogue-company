@@ -292,7 +292,7 @@ d'avant."
 
 (defgeneric help-text (scene)
   (:method ((scene battle-scene))
-    "Clic gauche : choisir (Ctrl : ajouter ; ou sa carte, en bas : Maj plage, Ctrl ajouter, double clic centrer)   Clic droit : ordre (glisser : orientation, Ctrl : en ligne, ou attaque au contact)   T : halte   L ou boutons en bas à droite : grouper, formation du groupe   Ctrl + A : tout choisir   Ctrl + 1-9 : grouper et ranger, 1-9 : rappeler   E : exercice   P : posture   Espace : pause (tenu : coup d'œil)   + / - : vitesse   C : charge   Tab : tableau   I : plan de l'IA   M : relief   Flèches, ZQSD, clic milieu : caméra   Échap : menu")
+    "Clic gauche : choisir (Ctrl : ajouter ; ou sa carte, en bas : Maj plage, Ctrl ajouter, double clic centrer)   Clic droit : ordre (glisser : orientation, Ctrl : en ligne, ou attaque au contact)   T : halte   G ou boutons en bas à droite : grouper (premier chiffre libre), formation du groupe   Ctrl + A : tout choisir   Ctrl + 1-9 : grouper et ranger, 1-9 : rappeler   E : exercice   P : posture   Espace : pause (tenu : coup d'œil)   + / - : vitesse   C : charge   Tab : tableau   I : plan de l'IA   M : relief   Flèches, ZQSD, clic milieu : caméra   Échap : menu")
   (:method ((scene ai-vs-ai-scene))
     "IA contre IA : Espace : pause (tenu : coup d'œil)   + / - : vitesse   Tab : tableau   I : plan de l'IA   M : relief   Flèches, ZQSD, clic milieu : caméra   Échap : menu")
   (:method ((scene replay-scene))
