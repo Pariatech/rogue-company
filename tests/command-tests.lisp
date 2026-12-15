@@ -248,3 +248,30 @@ zone ; le tout se rejoue depuis le journal."
     (let ((ranks (rogue-company::formation-ranks formation)))
       (rogue-company::press-group-button b (list shooters) :more-ranks)
       (is (= ranks (rogue-company::formation-ranks formation)) "la salve fixe ses rangs"))))
+
+;;; Cartes des régiments (cards.lisp)
+
+(test cards-follow-groups-and-select
+  "Une carte par régiment du joueur, ceux d'un groupe côte à côte ; un clic
+choisit, Maj + clic ajoute."
+  (let* ((b (rogue-company::make-ai-battle))
+         (command (make-instance 'rogue-company::player-command))
+         (camera (rogue-company::make-camera)))
+    (rogue-company::player-order b '(:link (0 5)))
+    (let ((order (mapcar #'rogue-company::regiment-index (rogue-company::card-regiments b))))
+      (is (equal '(0 5 1 2 3 4 6 7 8 9 10) order) "~a" order))
+    (let ((first-card nil) (second-card nil))
+      (rogue-company::do-cards (regiment x y width height) b
+        (declare (ignorable width height))
+        (cond ((null first-card) (setf first-card (list regiment (+ x 2) (+ y 2))))
+              ((null second-card) (setf second-card (list regiment (+ x 2) (+ y 2))))))
+      (destructuring-bind (r x y) first-card
+        (is (eq r (rogue-company::card-at b x y)))
+        (rogue-company::click-card command b camera r nil)
+        (is (equal '(0) (rogue-company::command-selection command))))
+      (destructuring-bind (r x y) second-card
+        (declare (ignore x y))
+        (rogue-company::click-card command b camera r t)
+        (is (equal '(0 5) (sort (copy-list (rogue-company::command-selection command)) #'<)))))
+    (is (null (rogue-company::card-at b 5 5)) "rien hors des cartes")
+    (is (string= "Chevau-légers" (rogue-company::short-name (aref (rogue-company::battle-regiments b) 8))))))

@@ -66,6 +66,12 @@ du même chiffre peu après centre la caméra.")
    (deploy-zone :initform nil :accessor command-deploy-zone
                 :documentation "Zone (x0 y0 x1 y1) pendant le déploiement (deployment.lisp),
 NIL en bataille : chaque ordre y pose aussitôt les régiments, et pas d'attaque.")
+   (last-card :initform nil :accessor command-last-card
+              :documentation "(indice . temps réel) du dernier clic sur une carte (cards.lisp).")
+   (card-text :initform (make-text-buffer) :reader command-card-text
+              :documentation "Chiffres des cartes, réécrits sans allouer.")
+   (card-names :initform (make-hash-table) :reader command-card-names
+               :documentation "Indice -> nom court de la carte du régiment.")
    (panel :initform (make-hash-table) :reader command-panel
           :documentation "Indice -> (clé . texte) : lignes du panneau, refaites quand la clé change."))
   (:documentation "Sélection et saisie des ordres du joueur."))
@@ -431,7 +437,7 @@ droite, avec sa place à l'écran. Rien sans régiment choisi."
          (let* ((,size (text-size *group-button-text*))
                 (,pad 10)
                 (,height (+ ,size 12))
-                (,y (- *window-height* (text-size 16) 20 ,height))
+                (,y (- (cards-top) 8 ,height))
                 (,total (loop for ,entry in ,buttons
                               sum (+ (measure-text (group-button-label (first ,entry) ,regs) ,size)
                                      (* 2 ,pad) 6)))
@@ -513,6 +519,12 @@ la sélection). Renvoie la nouvelle sélection, ou NIL si DIGIT est vide."
   "Chiffre où REGIMENT est rangé, ou NIL."
   (position (regiment-index regiment) (command-hotkeys command) :test #'member))
 
+(defun command-card-name (command regiment)
+  "Nom court de la carte de REGIMENT, calculé une fois."
+  (let ((names (command-card-names command)))
+    (or (gethash (regiment-index regiment) names)
+        (setf (gethash (regiment-index regiment) names) (short-name regiment)))))
+
 (defun center-camera-on (camera regiments soldiers)
   (when regiments
     (let ((sx 0f0) (sy 0f0))
@@ -569,10 +581,11 @@ déploiement, un ordre donné pose aussitôt les régiments (ordre :DEPLOY)."
     ;; Bouton gauche : sur la barre de groupe, un bouton ; ailleurs, clic (choix)
     ;; ou glisser (cadre).
     (when (mouse-button-pressed-p :mouse-button-left)
-      (let ((button (group-button-at (selected-regiments command battle) (mouse-x) (mouse-y))))
-        (if button
-            (press-group-button battle (selected-regiments command battle) button)
-            (setf (command-left-press command) (cons (mouse-x) (mouse-y))))))
+      (let ((button (group-button-at (selected-regiments command battle) (mouse-x) (mouse-y)))
+            (card (card-at battle (mouse-x) (mouse-y))))
+        (cond (button (press-group-button battle (selected-regiments command battle) button))
+              (card (click-card command battle camera card shift))
+              (t (setf (command-left-press command) (cons (mouse-x) (mouse-y)))))))
     (when (and (command-left-press command) (mouse-button-released-p :mouse-button-left))
       (let ((press (command-left-press command)))
         (setf (command-left-press command) nil)
@@ -891,7 +904,7 @@ les régiments du joueur (DRAW-ORDERS-PREVIEW)."
              (line-height (+ size 4))
              (lines (mapcar (lambda (r) (panel-line command r battle)) regiments))
              (shown (subseq lines 0 (min 8 (length lines))))
-             (bottom (- *window-height* (text-size 16) 20))
+             (bottom (- (cards-top) 10))
              (top (- bottom (* line-height (length shown)))))
         (draw-rectangle 4 (- top 6) (+ 12 (loop for line in shown maximize (measure-text line size)))
                         (+ 8 (* line-height (length shown))) '(0 0 0 170))
