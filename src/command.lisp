@@ -17,7 +17,7 @@
 ;;; sur un groupe le défait. Ctrl (ou Cmd) + 1 à 9 : la sélection va sur ce
 ;;; chiffre et, de deux régiments ou plus, en forme un groupe (places prises
 ;;; là, gardées ensuite) ; 1 à 9 la rappelle (Maj : l'ajoute), deux fois de suite centre la
-;;; caméra dessus. Une barre de boutons en bas à droite : Rangs - et Rangs +
+;;; caméra dessus. Ctrl (ou Cmd) + A : tous les régiments. Une barre de boutons en bas à droite : Rangs - et Rangs +
 ;;; (un rang de moins ou de plus à chaque régiment choisi), et avec deux
 ;;; régiments ou plus choisis, Grouper / Dégrouper, et les formations du groupe (Libre,
 ;;; Ligne, Deux lignes, Tercio, Colonne ; groups.lisp), qui groupent d'abord la
@@ -549,9 +549,19 @@ ils sont, et gardées à chaque marche (groups.lisp)."
                      (= (length regiments) (length (group-members group))))
           (player-order battle (list :link (mapcar #'regiment-index regiments))))))))
 
+(defun select-all (command battle)
+  "Choisit tous les régiments commandables du joueur."
+  (setf (command-selection command)
+        (loop for regiment across (battle-regiments battle)
+              when (commandable-p regiment) collect (regiment-index regiment))))
+
 (defun update-hotkeys (command battle camera shift)
   "Ctrl (ou Cmd) + chiffre : range la sélection et la groupe (HOTKEY-GROUP) ;
-chiffre : la rappelle, deux fois de suite : centre la caméra dessus."
+chiffre : la rappelle, deux fois de suite : centre la caméra dessus. Ctrl (ou
+Cmd) + A (ou Q, le A de l'AZERTY) : tout choisir."
+  (when (and (or (ctrl-down-p) (key-down-p :key-left-super) (key-down-p :key-right-super))
+             (or (key-pressed-p :key-a) (key-pressed-p :key-q)))
+    (select-all command battle))
   (loop for digit from 1 to 9
         when (some #'key-pressed-p (aref *hotkey-keys* digit))
           do (if (or (ctrl-down-p) (key-down-p :key-left-super) (key-down-p :key-right-super))

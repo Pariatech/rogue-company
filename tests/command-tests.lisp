@@ -282,3 +282,11 @@ dernière cliquée."
     (is (equal '(0 5) (rogue-company::command-selection command)) "vers la gauche aussi")
     (is (null (rogue-company::card-at b 5 5)) "rien hors des cartes")
     (is (string= "Chevau-légers" (rogue-company::short-name (aref (rogue-company::battle-regiments b) 8))))))
+
+(test select-all-takes-the-commandable-regiments
+  (let* ((b (rogue-company::make-ai-battle))
+         (command (make-instance 'rogue-company::player-command)))
+    (setf (rogue-company::regiment-alive (aref (rogue-company::battle-regiments b) 3)) 0)
+    (rogue-company::select-all command b)
+    (is (equal '(0 1 2 4 5 6 7 8 9 10) (rogue-company::command-selection command))
+        "les rouges vivants, pas les bleus")))

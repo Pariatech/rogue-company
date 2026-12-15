@@ -76,7 +76,11 @@ glisser, NIL sinon.")
 ordres (command.lisp)."
   (let ((zoom (camera-zoom camera))
         (step (* *camera-pan-speed* (float dt 1f0))))
-    (flet ((held (&rest keys) (some #'key-down-p keys)))
+    (flet ((held (&rest keys)
+             ;; Ctrl ou Cmd tenu : un raccourci (Ctrl + A), pas la caméra.
+             (and (not (some #'key-down-p '(:key-left-control :key-right-control
+                                            :key-left-super :key-right-super)))
+                  (some #'key-down-p keys))))
       (when (held :key-left :key-a :key-q) (decf (camera-x camera) (/ step zoom)))
       (when (held :key-right :key-d) (incf (camera-x camera) (/ step zoom)))
       (when (held :key-up :key-w :key-z) (decf (camera-y camera) (/ step zoom)))
