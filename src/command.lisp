@@ -68,6 +68,8 @@ du même chiffre peu après centre la caméra.")
 NIL en bataille : chaque ordre y pose aussitôt les régiments, et pas d'attaque.")
    (last-card :initform nil :accessor command-last-card
               :documentation "(indice . temps réel) du dernier clic sur une carte (cards.lisp).")
+   (card-anchor :initform nil :accessor command-card-anchor
+                :documentation "Indice de la dernière carte cliquée sans Maj : départ d'un Maj + clic.")
    (card-text :initform (make-text-buffer) :reader command-card-text
               :documentation "Chiffres des cartes, réécrits sans allouer.")
    (card-names :initform (make-hash-table) :reader command-card-names
@@ -584,7 +586,11 @@ déploiement, un ordre donné pose aussitôt les régiments (ordre :DEPLOY)."
       (let ((button (group-button-at (selected-regiments command battle) (mouse-x) (mouse-y)))
             (card (card-at battle (mouse-x) (mouse-y))))
         (cond (button (press-group-button battle (selected-regiments command battle) button))
-              (card (click-card command battle camera card shift))
+              (card (click-card command battle camera card
+                                (cond (shift :range)
+                                      ((or (ctrl-down-p) (key-down-p :key-left-super)
+                                           (key-down-p :key-right-super))
+                                       :toggle))))
               (t (setf (command-left-press command) (cons (mouse-x) (mouse-y)))))))
     (when (and (command-left-press command) (mouse-button-released-p :mouse-button-left))
       (let ((press (command-left-press command)))

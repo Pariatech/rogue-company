@@ -4,8 +4,9 @@
 ;;; au-dessus de l'aide. Chacune donne le nom court, l'effectif (vivants / de
 ;;; départ), le moral en barre, le chiffre où il est rangé (Ctrl + chiffre) et,
 ;;; d'un liseré de couleur, son groupe ; les régiments d'un groupe sont côte à
-;;; côte. Clic : choisir le régiment ; Maj + clic : l'ajouter ou le retirer ;
-;;; double clic : centrer la caméra dessus. Débandé : grisé ; détruit : sombre.
+;;; côte. Clic : choisir le régiment ; Maj + clic : toutes les cartes depuis la
+;;; dernière cliquée jusqu'à celle-ci ; Ctrl (ou Cmd) + clic : l'ajouter ou le
+;;; retirer ; double clic : centrer la caméra dessus. Débandé : grisé ; détruit : sombre.
 ;;; Le dessin n'alloue pas (WRITE-INTEGER-INTO) ; l'ordre des cartes se refait
 ;;; chaque image, une petite liste.
 
@@ -57,6 +58,7 @@ centrée, cartes rétrécies si elles ne tiennent pas dans la largeur."
                 (,x (- (floor *window-width* 2)
                        (floor (+ (* ,n ,width) (* *card-gap* (1- ,n))) 2)))
                 (,y (cards-top)))
+           (declare (ignorable ,height))
            (dolist (,regiment ,regiments)
              ,@body
              (incf ,x (+ ,width *card-gap*))))))))
@@ -74,17 +76,35 @@ centrée, cartes rétrécies si elles ne tiennent pas dans la largeur."
          (space (position #\Space name :from-end t)))
     (if space (subseq name 0 space) name)))
 
-(defun click-card (command battle camera regiment shift)
-  "Clic sur la carte de REGIMENT : le choisir (Maj : l'ajouter ou le retirer) ;
-un second clic sur la même carte, peu après, centre la caméra dessus."
+(defun card-range (battle from to)
+  "Indices des régiments commandables des cartes de FROM à TO (indices de
+régiments), bornes comprises, dans l'ordre des cartes."
+  (let* ((cards (card-regiments battle))
+         (a (position from cards :key #'regiment-index))
+         (b (position to cards :key #'regiment-index)))
+    (if (and a b)
+        (loop for regiment in (subseq cards (min a b) (1+ (max a b)))
+              when (commandable-p regiment) collect (regiment-index regiment))
+        (list to))))
+
+(defun click-card (command battle camera regiment &optional mode)
+  "Clic sur la carte de REGIMENT. MODE : NIL, le choisir seul ; :RANGE (Maj),
+choisir toutes les cartes depuis la dernière cliquée sans Maj ; :TOGGLE (Ctrl
+ou Cmd), l'ajouter ou le retirer. Un second clic sur la même carte, peu après,
+centre la caméra dessus."
   (let ((k (regiment-index regiment))
         (now (/ (get-internal-real-time) (float internal-time-units-per-second)))
         (last (command-last-card command)))
     (when (commandable-p regiment)
       (setf (command-selection command)
-            (cond ((not shift) (list k))
-                  ((member k (command-selection command)) (remove k (command-selection command)))
-                  (t (cons k (command-selection command))))))
+            (case mode
+              (:range (card-range battle (or (command-card-anchor command) k) k))
+              (:toggle (if (member k (command-selection command))
+                           (remove k (command-selection command))
+                           (cons k (command-selection command))))
+              (t (list k))))
+      (unless (eq mode :range)
+        (setf (command-card-anchor command) k)))
     (if (and last (= (car last) k) (< (- now (cdr last)) *card-double-seconds*))
         (progn (center-camera-on camera (list regiment) (battle-soldiers battle))
                (setf (command-last-card command) nil))
