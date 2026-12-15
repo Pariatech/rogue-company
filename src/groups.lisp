@@ -178,8 +178,8 @@ la direction moyenne de leurs fronts. Renvoie le groupe, ou NIL."
 
 (defparameter *group-formations* '(:free :line :two-lines :tercio :column)
   "Formations d'un groupe : Libre (les places du moment où il s'est formé),
-Ligne, Deux lignes, Tercio (piques au centre, tireurs sur les flancs, les
-autres derrière), Colonne.")
+Ligne, Deux lignes, Tercio (piques et tireurs en alternance au front,
+cavalerie sur les flancs, les autres en réserve derrière), Colonne.")
 
 (defparameter *group-formation-gap* 3f0
   "Intervalle, en mètres, entre deux régiments voisins d'une rangée.")
@@ -235,40 +235,88 @@ en-avant vers-la-droite) : alist régiment -> (en-avant . vers-la-droite)."
        (let* ((sorted (by-front positions))
               (half (ceiling (length sorted) 2)))
          (rows (list (lateral (subseq sorted 0 half)) (lateral (subseq sorted half))))))
-      (:tercio
-       (let* ((shooters (remove-if-not (lambda (p) (ranged-regiment-p (first p))) positions))
-              (pikes (remove-if-not (lambda (p) (eq (regiment-role (first p)) :pikes)) positions))
-              (centre (or pikes
-                          (remove-if (lambda (p) (or (ranged-regiment-p (first p))
-                                                     (eq (regiment-role (first p)) :cavalry)))
-                                     positions)))
-              (others (set-difference positions (append centre shooters))))
-         (if (or (null centre) (null shooters))
-             (rows (list (lateral positions)))
-             (multiple-value-bind (places depth) (row-places (lateral centre) 0f0)
-               (let* ((sorted (lateral shooters))
-                      (n (length sorted))
-                      ;; Le tireur du milieu (nombre impair) va du côté où il est.
-                      (left-count (if (and (oddp n)
-                                           (minusp (third (find (nth (floor n 2) sorted) shooters
-                                                                :key #'first))))
-                                      (ceiling n 2)
-                                      (floor n 2)))
-                      (left (reverse (subseq sorted 0 left-count)))
-                      (right (subseq sorted left-count))
-                      (half (* 0.5f0 (+ (reduce #'+ (mapcar #'first centre)
-                                                :key #'regiment-front-width)
-                                        (* *group-formation-gap* (1- (length centre)))))))
-                 (flet ((wing (list sign)
-                          (let ((edge (+ half *group-formation-gap*)))
-                            (loop for r in list
-                                  for w = (regiment-front-width r)
-                                  collect (cons r (cons (- (regiment-half-depth r))
-                                                        (* sign (+ edge (* 0.5f0 w)))))
-                                  do (incf edge (+ w *group-formation-gap*))))))
-                   (append places (wing left -1f0) (wing right 1f0)
-                           (and others
-                                (row-places (lateral others) (- (+ depth *group-row-gap*))))))))))))))
+      (:tercio (tercio-layout positions)))))
+
+(defparameter *tercio-cavalry-gap* 20f0
+  "Tercio : intervalle, en mètres, entre la rangée de front et la cavalerie sur
+ses flancs.")
+
+(defparameter *tercio-reserve-gap* 20f0
+  "Tercio : distance, en mètres, des derniers rangs du front aux premiers de la
+réserve.")
+
+(defun split-sides (positions)
+  "POSITIONS (régiment en-avant vers-la-droite) partagés en deux moitiés, de
+gauche à droite : (values gauche droite), régiments seuls. Le régiment du
+milieu d'un nombre impair va du côté où il est."
+  (let* ((sorted (sort (copy-list positions) #'< :key #'third))
+         (n (length sorted))
+         (left (if (and (oddp n) (minusp (third (nth (floor n 2) sorted))))
+                   (ceiling n 2)
+                   (floor n 2))))
+    (values (mapcar #'first (subseq sorted 0 left))
+            (mapcar #'first (subseq sorted left)))))
+
+(defun interleave (a b)
+  "Éléments de A et B en alternance, en commençant par A ; le reste du plus long à la fin."
+  (loop while (or a b)
+        when a collect (pop a)
+        when b collect (pop b)))
+
+(defun tercio-layout (positions)
+  "Tercio : une rangée de front où piques et tireurs alternent (le plus nombreux
+aux deux bouts, les tireurs à égalité), dans l'ordre où ils sont de gauche à
+droite ; la cavalerie sur ses flancs, à *TERCIO-CAVALRY-GAP* ; les autres en
+réserve, à *TERCIO-RESERVE-GAP* derrière, chacun derrière des piques s'il y en
+a assez (répartis de gauche à droite), sinon en rangée. Premiers rangs alignés
+dans chaque rangée. Sans piques ni tireurs : une ligne."
+  (flet ((of-kind (test) (remove-if-not (lambda (p) (funcall test (first p))) positions))
+         (lateral (list) (mapcar #'first (sort (copy-list list) #'< :key #'third))))
+    (let* ((pikes (of-kind (lambda (r) (eq (regiment-role r) :pikes))))
+           (shooters (of-kind #'ranged-regiment-p))
+           (cavalry (of-kind (lambda (r) (and (eq (regiment-role r) :cavalry)
+                                              (not (ranged-regiment-p r))))))
+           (reserve (set-difference positions (append pikes shooters cavalry)))
+           (pike-order (lateral pikes))
+           (shot-order (lateral shooters))
+           (front (if (> (length pike-order) (length shot-order))
+                      (interleave pike-order shot-order)
+                      (interleave shot-order pike-order))))
+      (if (null front)
+          (formation-layout :line positions)
+          (multiple-value-bind (places depth) (row-places front 0f0)
+            (let* ((half (* 0.5f0 (+ (reduce #'+ front :key #'regiment-front-width)
+                                     (* *group-formation-gap* (1- (length front))))))
+                   (reserve-front (- (+ depth *tercio-reserve-gap*))))
+              (flet ((wing (list sign)
+                       (let ((edge (+ half *tercio-cavalry-gap*)))
+                         (loop for r in list
+                               for w = (regiment-front-width r)
+                               collect (cons r (cons (- (regiment-half-depth r))
+                                                     (* sign (+ edge (* 0.5f0 w)))))
+                               do (incf edge (+ w *group-formation-gap*))))))
+                (multiple-value-bind (left right) (split-sides cavalry)
+                  (append places
+                          (wing (reverse left) -1f0)
+                          (wing right 1f0)
+                          (let ((behind (lateral reserve))
+                                (p (length pike-order)))
+                            (cond ((null behind) nil)
+                                  ((<= (length behind) p)
+                                   ;; Chacun derrière des piques, répartis de
+                                   ;; gauche à droite.
+                                   (loop with r = (length behind)
+                                         for regiment in behind
+                                         for k from 0
+                                         for pike = (nth (if (= r 1)
+                                                             (floor p 2)
+                                                             (round (* k (1- p)) (1- r)))
+                                                         pike-order)
+                                         collect (cons regiment
+                                                       (cons (- reserve-front
+                                                                (regiment-half-depth regiment))
+                                                             (cddr (assoc pike places))))))
+                                  (t (row-places behind reserve-front)))))))))))))
 
 (defun set-group-formation (group kind soldiers)
   "Met GROUP dans la formation KIND : nouvelles places, et chaque régiment qui

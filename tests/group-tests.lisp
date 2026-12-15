@@ -229,3 +229,21 @@ rapprochent d'elles."
       (rogue-company::player-order b (list :ranks 0 (* 2 ranks)))
       (is (< (cdr (place-of b 1)) (- before 3)))
       (is (near (front-of b 0) (front-of b 1) 0.01) "premiers rangs toujours alignés"))))
+
+(test tercio-alternates-pikes-and-shooters
+  "L'armée rouge de la bataille contre l'IA en Tercio : au front, de gauche à
+droite, tireurs et piques en alternance ; la cavalerie sur les flancs ; les
+rodeleros, hallebardiers et espadonniers en réserve, chacun derrière des piques."
+  (let* ((b (rogue-company::make-ai-battle))
+         (red '(0 1 2 3 4 5 6 7 8 9 10)))
+    (rogue-company::player-order b (list :link red))
+    (rogue-company::player-order b (list :formation red :tercio))
+    (let ((front (sort (copy-list '(0 1 2 3 4 5)) #'< :key (lambda (k) (cdr (place-of b k))))))
+      (is (equal '(3 0 4 1 5 2) front) "~a" front)
+      (is (every (lambda (k) (near (front-of b 0) (front-of b k) 0.01)) front) "premiers rangs alignés"))
+    (is (< (cdr (place-of b 8)) (cdr (place-of b 3))) "chevau-légers à gauche")
+    (is (> (cdr (place-of b 9)) (cdr (place-of b 2))) "lanciers à droite")
+    (loop for (reserve pike) in '((6 0) (10 1) (7 2))
+          do (is (near (cdr (place-of b pike)) (cdr (place-of b reserve)) 0.01)
+                 "~a derrière ~a" reserve pike)
+             (is (< (front-of b reserve) (- (front-of b pike) 20))))))
