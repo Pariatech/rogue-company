@@ -197,6 +197,17 @@ pique croisée dépasse de lui.")
 sommet en avant, à droite de l'axe du soldat et en hauteur, puis longueur de la
 pointe dorée, en mètres (blocs × 0,0625).")
 
+(defparameter *voxel-height-scale* (cos (/ (float pi 1f0) 6f0))
+  "Hauteur à l'écran d'un mètre vertical d'une planche de voxelite : la caméra
+de l'export regarde de 30° au-dessus de l'horizon (cos 30°).")
+
+(defparameter *voxel-muzzles*
+  (make-array 9 :element-type 'single-float
+                :initial-contents '(1.11f0 0.12f0 1.356f0 1.078f0 0.12f0 1.156f0 1.187f0 0.244f0 1.254f0))
+  "Bouche du canon de l'arquebusier de voxelite (models/arquebusier.vxl) en joue
+debout, à genoux, courbé : en avant, à droite de l'axe du soldat et en hauteur,
+en mètres (blocs × 0,0625), mesurée dans le modèle.")
+
 (defun voxel-bearer-p (regiment atlas)
   "Vrai si le porteur de REGIMENT se dessine avec la planche du porte-enseigne."
   (and *voxel-soldiers* (atlas-sheet atlas :porte-enseigne) (atlas-sheet atlas :piquier)
@@ -214,7 +225,7 @@ regardant vers FACING."
   (let* ((c (cos facing)) (s (sin facing))
          (f (if voxel (first *voxel-bearer-pole*) (+ *part-upright-forward* *bearer-pole-lean*)))
          (r (if voxel (second *voxel-bearer-pole*) *part-upright-side*))
-         (h (if voxel (third *voxel-bearer-pole*) *bearer-pole-height*)))
+         (h (if voxel (* *voxel-height-scale* (third *voxel-bearer-pole*)) *bearer-pole-height*)))
     (values (+ x (* zoom (- (* f c) (* r s))))
             (+ y (* zoom (- (* *part-depth-squash* (+ (* f s) (* r c))) h))))))
 
@@ -277,6 +288,27 @@ l'atlas, teint de RED GREEN BLUE."
          (rlgl::texcoord-2f u0 (+ v1 dv)) (rlgl:vertex-2f left bottom)
          (rlgl::texcoord-2f u1 (+ v1 dv)) (rlgl:vertex-2f right bottom)
          (rlgl::texcoord-2f u1 (+ v0 dv)) (rlgl:vertex-2f right top)))))
+
+(defmacro gun-shot-quads ()
+  "Coup de feu : éclair à la bouche du canon (BX, BY à l'écran), puis fumée qui
+monte, grossit et s'efface, selon SHOT-AGE (ticks, négatif : rien). Lit dans la
+portée de l'appel ZOOM, C, FLASH-TICKS, SMOKE-TICKS, SMOKE-SIZE, SMOKE-RISE,
+SOLID-U et SOLID-V."
+  `(when (>= shot-age 0f0)
+     (when (< shot-age flash-ticks)
+       (let ((f (* 0.08f0 zoom)))
+         (solid-quad (- bx f) by bx (- by f) (+ bx f) by bx (+ by f) 255 230 120)))
+     (let* ((u (/ shot-age smoke-ticks))
+            (half (* 0.5f0 zoom smoke-size (+ 0.3f0 (* 0.7f0 u))))
+            (px (+ bx (* zoom 0.15f0 u c)))
+            (py (- by (* zoom smoke-rise u))))
+       (declare (type single-float u half px py))
+       (rlgl:color-4ub 215 215 210 (floor (* 170f0 (- 1f0 u))))
+       (rlgl::texcoord-2f solid-u solid-v)
+       (rlgl:vertex-2f (- px half) (- py half))
+       (rlgl:vertex-2f (- px half) (+ py half))
+       (rlgl:vertex-2f (+ px half) (+ py half))
+       (rlgl:vertex-2f (+ px half) (- py half)))))
 
 (defmacro voxel-row (facing)
   "Rangée d'une planche de voxelite (16 directions) pour un soldat regardant vers
@@ -543,6 +575,16 @@ rester celle d'un banc d'essai sans fenêtre."
          (pe-anchor-y (if porte (voxel-sheet-anchor-y porte) vx-anchor-y))
          (pe-mask-dy (if porte (voxel-sheet-mask-dy porte) vx-mask-dy))
          (pe-clips (if porte (voxel-sheet-clips porte) vx-clips))
+         ;; Arquebusiers et mousquetaires : leur planche, ou les morceaux sans elle.
+         (arquebusier (and *voxel-soldiers* (atlas-sheet atlas :arquebusier)))
+         (aq-frames (if arquebusier (voxel-sheet-frames arquebusier) vx-frames))
+         (aq-rows (if arquebusier (voxel-sheet-rows arquebusier) vx-rows))
+         (aq-anchor-x (if arquebusier (voxel-sheet-anchor-x arquebusier) vx-anchor-x))
+         (aq-anchor-y (if arquebusier (voxel-sheet-anchor-y arquebusier) vx-anchor-y))
+         (aq-mask-dy (if arquebusier (voxel-sheet-mask-dy arquebusier) vx-mask-dy))
+         (aq-clips (if arquebusier (voxel-sheet-clips arquebusier) vx-clips))
+         (muzzles *voxel-muzzles*)
+         (voxel-height-scale (the single-float *voxel-height-scale*))
          ;; Images de planche écoulées depuis le début de la bataille.
          (vx-clock (* (the single-float *voxel-frames-per-second*)
                       (/ (+ (float (the fixnum tick) 1f0) alpha) (float +ticks-per-second+ 1f0))))
@@ -552,11 +594,14 @@ rester celle d'un banc d'essai sans fenêtre."
          (steel-r (first steel)) (steel-g (second steel)) (steel-b (third steel))
          (gold-r (first gold)) (gold-g (second gold)) (gold-b (third gold))
          (brass-r (first brass)) (brass-g (second brass)) (brass-b (third brass)))
-    (declare (type (simple-array fixnum (*)) vx-frames) (type (simple-array fixnum (32)) vx-clips)
+    (declare (type (simple-array fixnum (*)) vx-frames) (type (simple-array fixnum (64)) vx-clips)
              (type fixnum vx-rows vx-anchor-x vx-anchor-y vx-mask-dy)
              (type single-float vx-clock vx-ticks)
-             (type (simple-array fixnum (*)) pe-frames) (type (simple-array fixnum (32)) pe-clips)
-             (type fixnum pe-rows pe-anchor-x pe-anchor-y pe-mask-dy))
+             (type (simple-array fixnum (*)) pe-frames) (type (simple-array fixnum (64)) pe-clips)
+             (type fixnum pe-rows pe-anchor-x pe-anchor-y pe-mask-dy)
+             (type (simple-array fixnum (*)) aq-frames) (type (simple-array fixnum (64)) aq-clips)
+             (type fixnum aq-rows aq-anchor-x aq-anchor-y aq-mask-dy)
+             (type (simple-array single-float (9)) muzzles) (type single-float voxel-height-scale))
     (declare (type fixnum count tick)
              (type single-float recoil-distance)
              (type fixnum-array order strike-ticks soldier-ranks stuns marches reloads soldier-regiments bearers lowered-ends
@@ -686,10 +731,16 @@ rester celle d'un banc d'essai sans fenêtre."
                            p1x p1y e1x e1y e2x e2y p2x p2y p3x p3y kx ky shot-age)
                      (type fixnum direction frame regiment-index weapon hand shield-frame)
                      (type (integer 0 255) team-r team-g team-b))
-            (if (and voxel-on (= weapon 1) (not mounted) (or (not bearer) porte))
-                ;; Piquier de voxelite, ou son porte-enseigne : une image de la
-                ;; planche selon son état.
-                (let* ((clips (if bearer pe-clips vx-clips))
+            (if (or (and voxel-on (= weapon 1) (not mounted) (or (not bearer) porte))
+                    (and arquebusier (= weapon 4) (not mounted) (not bearer)))
+                ;; Piquier de voxelite, son porte-enseigne, ou arquebusier : une
+                ;; image de la planche selon son état.
+                (let* ((gun (= weapon 4))
+                       (clips (cond (bearer pe-clips) (gun aq-clips) (t vx-clips)))
+                       ;; Tireur : debout (0), à genoux (1) ou courbé (2).
+                       (posture (cond ((< rank (aref regiment-crouch regiment-index)) 1)
+                                      ((= rank (aref regiment-stoop regiment-index)) 2)
+                                      (t 0)))
                        (edge-rank (let ((depth (aref regiment-square-depths regiment-index)))
                                     (if (plusp depth)
                                         (square-edge-depth depth
@@ -700,8 +751,8 @@ rester celle d'un banc d'essai sans fenêtre."
                        ;; Clips en boucle : décalés par soldat.
                        (looped (+ (the fixnum (floor vx-clock)) (* 5 (logand i 15))))
                        (clip 0) (frame 0))
-                  (declare (type (simple-array fixnum (32)) clips)
-                           (type fixnum edge-rank looped clip frame) (type single-float age))
+                  (declare (type (simple-array fixnum (64)) clips)
+                           (type fixnum edge-rank looped clip frame posture) (type single-float age))
                   (macrolet ((play (id amount)
                                ;; Image AMOUNT (de 0 à 1) du clip ID.
                                `(let ((count (aref clips (1+ (* 2 ,id)))))
@@ -726,6 +777,32 @@ rester celle d'un banc d'essai sans fenêtre."
                            (if (< age strike-ticks-sword)
                                (play +clip-attaque-epee+ (/ age strike-ticks-sword))
                                (cycle +clip-garde-epee+)))
+                          (gun
+                           ;; Comme les morceaux : à l'épaule en marche ; en joue
+                           ;; (en garde, dans un rang qui tire) ou à l'épaule,
+                           ;; chargé ; après le coup, abaisser, recharger, puis
+                           ;; relever quand il est presque rechargé.
+                           (let ((guard (and (= 1 (aref regiment-guards regiment-index))
+                                             (< rank (aref regiment-aim-ranks regiment-index))))
+                                 (left (float (aref reloads i) 1f0)))
+                             (declare (type single-float left))
+                             (when (< age smoke-ticks) (setf shot-age age))
+                             (cond ((or moving (plusp (aref marches i)))
+                                    (if moving
+                                        (play +clip-marche+ (- (/ phase two-pi) (ffloor (/ phase two-pi))))
+                                        (cycle +clip-repos+)))
+                                   ((not (plusp left))
+                                    (if guard
+                                        (cycle (case posture (1 +clip-joue-genou+) (2 +clip-joue-courbe+) (t +clip-joue+)))
+                                        (cycle +clip-repos+)))
+                                   ((< age gun-hold)
+                                    (play (case posture (1 +clip-tir-genou+) (2 +clip-tir-courbe+) (t +clip-tir+))
+                                          (/ age gun-hold)))
+                                   ((< age (+ gun-hold gun-lower))
+                                    (play +clip-abaisse+ (/ (- age gun-hold) gun-lower)))
+                                   ((< left gun-lower)
+                                    (play (if guard +clip-releve+ +clip-epaule+) (- 1f0 (/ left gun-lower))))
+                                   (t (cycle +clip-recharge+)))))
                           ((< edge-rank (aref lowered-ends regiment-index))
                            (cond ((< age thrust-ticks)
                                   (play +clip-attaque-pique+ (/ age thrust-ticks)))
@@ -736,14 +813,27 @@ rester celle d'un banc d'essai sans fenêtre."
                           (moving
                            (play +clip-marche+ (- (/ phase two-pi) (ffloor (/ phase two-pi)))))
                           (t (cycle +clip-repos+))))
-                  (let ((base (* 6 (+ (* (+ (aref clips (* 2 clip)) frame) (if bearer pe-rows vx-rows))
+                  (let ((base (* 6 (+ (* (+ (aref clips (* 2 clip)) frame)
+                                         (cond (bearer pe-rows) (gun aq-rows) (t vx-rows)))
                                       (voxel-row facing)))))
                     (declare (type fixnum base))
-                    (if bearer
-                        (voxel-quad pe-frames base pe-anchor-x pe-anchor-y pe-mask-dy sx sy 255
-                                    team-r team-g team-b)
-                        (voxel-quad vx-frames base vx-anchor-x vx-anchor-y vx-mask-dy sx sy 255
-                                    team-r team-g team-b))))
+                    (cond (bearer
+                           (voxel-quad pe-frames base pe-anchor-x pe-anchor-y pe-mask-dy sx sy 255
+                                       team-r team-g team-b))
+                          (gun
+                           (voxel-quad aq-frames base aq-anchor-x aq-anchor-y aq-mask-dy sx sy 255
+                                       team-r team-g team-b)
+                           ;; Éclair et fumée à la bouche du canon en joue.
+                           (when (>= shot-age 0f0)
+                             (let* ((k (* 3 posture))
+                                    (f (aref muzzles k)) (r (aref muzzles (+ k 1))) (h (aref muzzles (+ k 2))))
+                               (declare (type fixnum k) (type single-float f r h))
+                               (setf bx (+ sx (* zoom (- (* f c) (* r s))))
+                                     by (+ sy (* zoom (- (* squash (+ (* f s) (* r c))) (* voxel-height-scale h)))))
+                               (gun-shot-quads))))
+                          (t
+                           (voxel-quad vx-frames base vx-anchor-x vx-anchor-y vx-mask-dy sx sy 255
+                                       team-r team-g team-b)))))
             (macrolet ((project (f r h)
                          ;; Écran x, écran y et profondeur (vers l'écran) d'un point
                          ;; du repère du soldat, profondeur écrasée (*PART-DEPTH-SQUASH*).
@@ -1196,23 +1286,8 @@ rester celle d'un banc d'essai sans fenêtre."
               (when (>= hand1-depth 0f0) (hand hand1-x hand1-y))
               (when (>= hand2-depth 0f0) (hand hand2-x hand2-y))
               (shield-part nil)
-              ;; Coup de feu : éclair à la bouche du canon, puis fumée qui monte,
-              ;; grossit et s'efface.
-              (when (>= shot-age 0f0)
-                (when (< shot-age flash-ticks)
-                  (let ((f (* 0.08f0 zoom)))
-                    (solid-quad (- bx f) by bx (- by f) (+ bx f) by bx (+ by f) 255 230 120)))
-                (let* ((u (/ shot-age smoke-ticks))
-                       (half (* 0.5f0 zoom smoke-size (+ 0.3f0 (* 0.7f0 u))))
-                       (px (+ bx (* zoom 0.15f0 u c)))
-                       (py (- by (* zoom smoke-rise u))))
-                  (declare (type single-float u half px py))
-                  (rlgl:color-4ub 215 215 210 (floor (* 170f0 (- 1f0 u))))
-                  (rlgl::texcoord-2f solid-u solid-v)
-                  (rlgl:vertex-2f (- px half) (- py half))
-                  (rlgl:vertex-2f (- px half) (+ py half))
-                  (rlgl:vertex-2f (+ px half) (+ py half))
-                  (rlgl:vertex-2f (+ px half) (- py half)))))))))))
+              ;; Coup de feu : éclair à la bouche du canon, puis fumée.
+              (gun-shot-quads))))))))
     (rlgl:end)
     (rlgl:set-texture 0)))
 
@@ -1359,9 +1434,19 @@ rester celle d'un banc d'essai sans fenêtre."
          ;; Ticks par image de planche.
          (vx-ticks (/ (float +ticks-per-second+ 1f0) (the single-float *voxel-frames-per-second*)))
          (vx-first (if piquier (aref (voxel-sheet-clips piquier) (* 2 +clip-mort+)) 0))
-         (vx-count (if piquier (aref (voxel-sheet-clips piquier) (1+ (* 2 +clip-mort+))) 0)))
-    (declare (type (simple-array fixnum (*)) vx-frames)
+         (vx-count (if piquier (aref (voxel-sheet-clips piquier) (1+ (* 2 +clip-mort+))) 0))
+         ;; Arquebusier : sa planche, ou les morceaux sans elle.
+         (arquebusier (and *voxel-soldiers* (atlas-sheet atlas :arquebusier)))
+         (aq-frames (if arquebusier (voxel-sheet-frames arquebusier) vx-frames))
+         (aq-rows (if arquebusier (voxel-sheet-rows arquebusier) vx-rows))
+         (aq-anchor-x (if arquebusier (voxel-sheet-anchor-x arquebusier) 0))
+         (aq-anchor-y (if arquebusier (voxel-sheet-anchor-y arquebusier) 0))
+         (aq-mask-dy (if arquebusier (voxel-sheet-mask-dy arquebusier) 0))
+         (aq-first (if arquebusier (aref (voxel-sheet-clips arquebusier) (* 2 +clip-mort+)) 0))
+         (aq-count (if arquebusier (aref (voxel-sheet-clips arquebusier) (1+ (* 2 +clip-mort+))) 0)))
+    (declare (type (simple-array fixnum (*)) vx-frames aq-frames)
              (type fixnum vx-rows vx-anchor-x vx-anchor-y vx-mask-dy vx-first vx-count)
+             (type fixnum aq-rows aq-anchor-x aq-anchor-y aq-mask-dy aq-first aq-count)
              (type single-float vx-ticks))
     (declare (type fixnum total capacity n oldest corpse-shade lowered-ranks)
              (type float-array xs ys facings)
@@ -1417,15 +1502,24 @@ rester celle d'un banc d'essai sans fenêtre."
               (declare (type single-float facing c s progress fall tilt sin-tilt cos-tilt
                              fall-angle gdx gdy turn turn-cos turn-sin)
                        (type fixnum direction frame light team-r team-g team-b regiment weapon))
-              (if (and voxel-on (= weapon 1) (plusp vx-count)
-                       (not (= 1 (aref regiment-mounts regiment))))
-                  ;; Piquier de voxelite : le clip mort, puis sa dernière image.
-                  (let* ((frame (min (1- vx-count)
-                                     (the fixnum (floor (/ (- now (float (aref ticks slot) 1f0)) vx-ticks)))))
-                         (base (* 6 (+ (* (+ vx-first frame) vx-rows) (voxel-row facing)))))
-                    (declare (type fixnum frame base))
-                    (voxel-quad vx-frames base vx-anchor-x vx-anchor-y vx-mask-dy sx sy light
-                                team-r team-g team-b))
+              (if (and (not (= 1 (aref regiment-mounts regiment)))
+                       (or (and voxel-on (= weapon 1) (plusp vx-count))
+                           (and (= weapon 4) (plusp aq-count))))
+                  ;; Piquier ou arquebusier de voxelite : le clip mort, puis sa
+                  ;; dernière image.
+                  (let* ((gun (= weapon 4))
+                         (frame (min (1- (if gun aq-count vx-count))
+                                     (the fixnum (floor (/ (- now (float (aref ticks slot) 1f0)) vx-ticks))))))
+                    (declare (type fixnum frame))
+                    (if gun
+                        (let ((base (* 6 (+ (* (+ aq-first frame) aq-rows) (voxel-row facing)))))
+                          (declare (type fixnum base))
+                          (voxel-quad aq-frames base aq-anchor-x aq-anchor-y aq-mask-dy sx sy light
+                                      team-r team-g team-b))
+                        (let ((base (* 6 (+ (* (+ vx-first frame) vx-rows) (voxel-row facing)))))
+                          (declare (type fixnum base))
+                          (voxel-quad vx-frames base vx-anchor-x vx-anchor-y vx-mask-dy sx sy light
+                                      team-r team-g team-b))))
               (macrolet ((ground (wx wy h)
                            ;; Écran d'un point décalé de WX, WY au sol et à la hauteur H,
                            ;; profondeur écrasée comme pour les vivants.

@@ -43,11 +43,24 @@
 (defconstant +clip-etourdi+ 6)
 (defconstant +clip-mort+ 7)
 (defconstant +clip-marche-pique+ 8)
-(defconstant +voxel-clip-slots+ 32
-  "Deux entiers par clip : jusqu'à 16 clips (le type (simple-array fixnum (32)) le répète).")
+;;; Arquebusier (et mousquetaire) : en joue debout, à genoux et courbé, coup de
+;;; feu dans chacune, abaisser, recharger, relever en joue ou à l'épaule.
+(defconstant +clip-joue+ 9)
+(defconstant +clip-tir+ 10)
+(defconstant +clip-abaisse+ 11)
+(defconstant +clip-recharge+ 12)
+(defconstant +clip-releve+ 13)
+(defconstant +clip-epaule+ 14)
+(defconstant +clip-joue-genou+ 15)
+(defconstant +clip-joue-courbe+ 16)
+(defconstant +clip-tir-genou+ 17)
+(defconstant +clip-tir-courbe+ 18)
+(defconstant +voxel-clip-slots+ 64
+  "Deux entiers par clip : jusqu'à 32 clips (le type (simple-array fixnum (64)) le répète).")
 (defparameter *voxel-clip-names*
   #(:repos :marche :garde-pique :attaque-pique :garde-epee :attaque-epee :etourdi :mort
-    :marche-pique))
+    :marche-pique :joue :tir :abaisse :recharge :releve :epaule :joue-genou :joue-courbe
+    :tir-genou :tir-courbe))
 
 (defstruct (voxel-sheet (:constructor %make-voxel-sheet))
   "Planche de voxelite dans l'atlas. FRAMES : 6 entiers par case (colonne × ROWS
@@ -64,7 +77,7 @@ de face (le soldat regarde vers le bas de l'écran), puis tout le tour, de
   (anchor-y 0 :type fixnum)
   (mask-dy 0 :type fixnum)
   (clips (make-array +voxel-clip-slots+ :element-type 'fixnum :initial-element 0)
-   :type (simple-array fixnum (32))))
+   :type (simple-array fixnum (64))))
 
 (defun make-voxel-sheet (description)
   "VOXEL-SHEET d'une entrée :sheets de atlas.sexp."
