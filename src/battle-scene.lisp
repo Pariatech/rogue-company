@@ -48,14 +48,43 @@ voit l'armée brisée se débander.")
                :documentation "Bilan de l'écran de fin (END-SCREEN), figé à son affichage.")
    (saved :initform nil :accessor scene-saved-p
           :documentation "Le replay de la bataille décidée est écrit (replay.lisp).")
+   (deploying :initform nil :accessor scene-deploying
+              :documentation "Vrai tant que le joueur déploie ses régiments (deployment.lisp),
+avant le premier tick.")
    (speed-key :initform nil :accessor scene-speed-key
               :documentation "Vitesse et pause de SPEED-TEXT : le texte n'est reconstruit
 que s'ils changent, ce qui est rare."))
   (:documentation "La bataille de démonstration, son tick et sa vitesse."))
 
 (defclass ai-battle-scene (battle-scene)
-  ((battle :initform (make-ai-battle :seed *demo-seed*)))
-  (:documentation "Bataille rangée : le joueur mène les rouges, l'IA les bleus (ai.lisp)."))
+  ((battle :initform (make-ai-battle :seed *demo-seed*))
+   (deploying :initform t))
+  (:documentation "Bataille rangée : le joueur mène les rouges, l'IA les bleus (ai.lisp),
+après un déploiement (deployment.lisp)."))
+
+(defun scene-deploying-p (scene)
+  "Vrai pendant le déploiement : seulement avant le premier tick (une bataille
+déjà commencée, rechargée, n'y revient pas)."
+  (and (scene-deploying scene) (zerop (battle-tick-count (scene-battle scene)))))
+
+(defun start-battle (scene)
+  "Fin du déploiement : la bataille commence."
+  (setf (scene-deploying scene) nil
+        (command-deploy-zone (scene-command scene)) nil)
+  (when (battle-paused-p scene) (toggle-battle-pause scene)))
+
+(defun update-deployment (scene dt)
+  "Le joueur place ses régiments ; le bouton ou Entrée lance la bataille."
+  (let ((command (scene-command scene))
+        (battle (scene-battle scene)))
+    (unless (command-deploy-zone command)
+      (setf (command-deploy-zone command) (deploy-zone battle *player-side*)))
+    (if (or (key-pressed-p :key-enter) (key-pressed-p :key-kp-enter)
+            (and (mouse-button-pressed-p :mouse-button-left)
+                 (deploy-button-hit-p (mouse-x) (mouse-y))))
+        (start-battle scene)
+        (update-command command battle (scene-camera scene)))
+    (update-camera (scene-camera scene) dt)))
 
 (defclass replay-scene (battle-scene)
   ((battle :initform nil)
@@ -177,6 +206,12 @@ d'avant."
         ((and (end-screen-p scene) (scene-live-p scene) (key-pressed-p :key-v))
          ;; Revoir la bataille qui vient de finir (SCENE-EXIT l'écrit).
          (change-scene *state* 'replay-scene))
+        ((scene-deploying-p scene)
+         (when (key-pressed-p :key-tab)
+           (setf *draw-tally* (not *draw-tally*)))
+         (when (key-pressed-p :key-m)
+           (setf *topographic-mode* (not *topographic-mode*)))
+         (update-deployment scene dt))
         (t
          (when (and (scene-live-p scene) (end-screen-p scene) (not (scene-saved-p scene)))
            (save-replay (scene-battle scene))
@@ -236,6 +271,8 @@ d'avant."
   (clear-background :black)
   (draw-terrain (scene-battle scene) (scene-camera scene))
   (draw-grass (scene-battle scene) (scene-camera scene))
+  (when (and (scene-deploying-p scene) (command-deploy-zone (scene-command scene)))
+    (draw-deploy-zone (command-deploy-zone (scene-command scene)) (scene-camera scene)))
   (draw-soldiers (scene-battle scene) (clock-alpha (scene-clock scene)) (scene-camera scene))
   (draw-battle-hud scene)
   (draw-ai-plan (scene-battle scene) (scene-camera scene))
@@ -245,6 +282,8 @@ d'avant."
                 (or (battle-paused-p scene) (key-down-p :key-space)))
   (draw-altitude (scene-battle scene) (scene-camera scene))
   (draw-replay-banner scene)
+  (when (and (scene-deploying-p scene) (command-deploy-zone (scene-command scene)))
+    (draw-deploy-banner))
   (when (end-screen-p scene)
     (draw-end-screen scene))
   (draw-text (help-text scene) 10 (- *window-height* (text-size 16) 10) (text-size 16) :darkgray))

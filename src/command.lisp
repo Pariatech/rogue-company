@@ -62,6 +62,9 @@
    (last-recall :initform nil :accessor command-last-recall
                 :documentation "(chiffre . temps réel) du dernier rappel : un second rappel
 du même chiffre peu après centre la caméra.")
+   (deploy-zone :initform nil :accessor command-deploy-zone
+                :documentation "Zone (x0 y0 x1 y1) pendant le déploiement (deployment.lisp),
+NIL en bataille : chaque ordre y pose aussitôt les régiments, et pas d'attaque.")
    (panel :initform (make-hash-table) :reader command-panel
           :documentation "Indice -> (clé . texte) : lignes du panneau, refaites quand la clé change."))
   (:documentation "Sélection et saisie des ordres du joueur."))
@@ -278,6 +281,7 @@ nombres, mots-clés), pour qu'il s'écrive et se relise tel quel :
   (:link indices)                         GROUP-REGIMENTS (L, groups.lisp)
   (:unlink indices)                       UNGROUP-REGIMENTS
   (:formation indices formation)          SET-GROUP-FORMATION, groupe du premier
+  (:deploy indices x0 y0 x1 y1)           DEPLOY-REGIMENTS (déploiement, deployment.lisp)
   (:disposition indices disposition)      ancien ordre (Tercio), sans effet : les
                                           replays d'avant les groupes se relisent"
   (let ((regiments (battle-regiments battle)))
@@ -304,6 +308,8 @@ nombres, mots-clés), pour qu'il s'écrive et se relise tel quel :
                         (let ((group (regiment-group (aref regiments (first indices)))))
                           (when (and group (member formation *group-formations*))
                             (set-group-formation group formation (battle-soldiers battle))))))
+          (:deploy (destructuring-bind (indices x0 y0 x1 y1) args
+                     (deploy-regiments battle indices x0 y0 x1 y1)))
           (:disposition nil))))))
 
 (defun player-order (battle spec)
@@ -490,7 +496,15 @@ chiffre : la rappelle, deux fois de suite : centre la caméra dessus."
                          (setf (command-last-recall command) (cons digit now))))))))
 
 (defun update-command (command battle camera)
-  "Lit la souris et les touches de commandement, une fois par image."
+  "Lit la souris et les touches de commandement, une fois par image. Pendant le
+déploiement, un ordre donné pose aussitôt les régiments (ordre :DEPLOY)."
+  (let ((logged (length (battle-order-log battle))))
+    (update-command-1 command battle camera)
+    (let ((zone (command-deploy-zone command)))
+      (when (and zone (> (length (battle-order-log battle)) logged))
+        (player-order battle (deploy-order battle zone))))))
+
+(defun update-command-1 (command battle camera)
   (let ((shift (or (key-down-p :key-left-shift) (key-down-p :key-right-shift)))
         (move (if (ctrl-down-p) :line :move)))
     (update-hotkeys command battle camera shift)
@@ -538,6 +552,10 @@ chiffre : la rappelle, deux fois de suite : centre la caméra dessus."
             (let ((target (regiment-at battle x y)))
               (let ((indices (mapcar #'regiment-index regiments)))
                 (cond ((and target (/= (regiment-side target) *player-side*)
+                            (command-deploy-zone command))
+                       ;; Pas d'attaque pendant le déploiement.
+                       nil)
+                      ((and target (/= (regiment-side target) *player-side*)
                             (not (regiment-routed-p target)))
                        ;; Ctrl : au contact, même pour des tireurs.
                        (player-order battle (if (eq move :line)

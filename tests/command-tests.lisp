@@ -182,3 +182,38 @@ suivante même si un régiment s'est écarté entre-temps."
     (is (near 40 (- (third (rogue-company::regiment-orders (second rs)))
                     (third (rogue-company::regiment-orders (first rs))))
               0.5))))
+
+;;; Déploiement (deployment.lisp)
+
+(test deploy-zone-is-on-the-player-side
+  (let* ((b (rogue-company::make-ai-battle))
+         (red (rogue-company::deploy-zone b 0))
+         (blue (rogue-company::deploy-zone b 1)))
+    (is (<= (third red) (- rogue-company::*deploy-front*)) "les rouges à l'ouest")
+    (is (>= (first blue) rogue-company::*deploy-front*) "les bleus à l'est")))
+
+(test deployment-orders-place-the-regiments-at-once
+  "Pendant le déploiement, une marche pose aussitôt le régiment, ramené dans la
+zone ; le tout se rejoue depuis le journal."
+  (let* ((b (rogue-company::make-ai-battle))
+         (zone (rogue-company::deploy-zone b 0))
+         (pikes (first (regiments b))))
+    (rogue-company::player-order b '(:move (0) -40.0 -20.0 0.0))
+    (rogue-company::player-order b (rogue-company::deploy-order b zone))
+    (multiple-value-bind (x y) (rogue-company::regiment-centroid pikes (rogue-company::battle-soldiers b))
+      (is (near -40 x 0.5) "posé, sans marcher")
+      (is (near -20 y 0.5)))
+    ;; Trop en avant : ramené au bord de la zone.
+    (rogue-company::player-order b '(:move (0) 10.0 0.0 0.0))
+    (rogue-company::player-order b (rogue-company::deploy-order b zone))
+    (is (near (third zone) (rogue-company::regiment-centroid pikes (rogue-company::battle-soldiers b)) 0.5))
+    (is (zerop (rogue-company::battle-tick-count b)) "la bataille n'a pas commencé")
+    ;; Le replay pose les mêmes régiments avant le premier tick.
+    (let ((replay (rogue-company::battle-replay b)))
+      (when replay
+        (let ((again (rogue-company::replay-start replay)))
+          (rogue-company::replay-tick again replay 0)
+          (is (near (third zone)
+                    (rogue-company::regiment-centroid (aref (rogue-company::battle-regiments again) 0)
+                                                      (rogue-company::battle-soldiers again))
+                    1.0)))))))

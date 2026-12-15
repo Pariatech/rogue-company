@@ -89,6 +89,7 @@ ses régiments ne sont pas débandés."
           ;; Une formation s'applique au groupe du premier régiment, s'il en a un.
           (:formation (and (fit (first (first args)))
                            (regiment-group (aref regiments (first (first args))))))
+          (:deploy (every #'fit (first args)))
           ;; L'ancien Tercio : sans effet (EXECUTE-ORDER).
           (:disposition nil)
           (:attack (and (every #'fit (first args)) (alive (second args))))
@@ -129,6 +130,8 @@ orientations tournés d'un demi-tour autour du centre."
                          (list kind (mapcar #'idx indices) (- x) (- y) (turn facing))))
         ((:link :unlink) (list kind (mapcar #'idx (first args))))
         (:formation (list :formation (mapcar #'idx (first args)) (second args)))
+        (:deploy (destructuring-bind (indices x0 y0 x1 y1) args
+                   (list :deploy (mapcar #'idx indices) (- x1) (- y1) (- x0) (- y0))))
         (:disposition (list :disposition (mapcar #'idx (first args)) (second args)))
         (:attack (destructuring-bind (indices target &rest mode) args
                    (list* :attack (mapcar #'idx indices) (idx target) mode)))

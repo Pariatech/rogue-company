@@ -42,6 +42,7 @@
                (:file "tally-view")
                (:file "groups")
                (:file "command")
+               (:file "deployment")
                (:file "ai")
                (:file "ai-general")
                (:file "ai-tasks")
