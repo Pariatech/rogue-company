@@ -6,7 +6,9 @@
 ;;; grouper. Un ordre de marche ou une halte donné à un régiment du groupe
 ;;; replace tout le groupe autour de son centre, tourné avec lui, au pas du plus
 ;;; lent (REGIMENT-PACE, lu par MOVE-REGIMENT) : les positions relatives sont
-;;; gardées pendant les mouvements. Pour le reste, chaque régiment reste seul :
+;;; gardées pendant les mouvements. Une formation prédéfinie (Ligne, Deux
+;;; lignes, Tercio, Colonne, boutons de command.lisp) refait ces places ; Libre
+;;; reprend celles du moment où le groupe s'est formé. Pour le reste, chaque régiment reste seul :
 ;;; ses stats, son moral, son exercice, son ciblage, ses attaques. Un régiment
 ;;; mort ou débandé reste dans son groupe, sans compter : le centre du groupe se
 ;;; déduit de ceux qui tiennent.
@@ -18,7 +20,11 @@
            :documentation "Place de chaque régiment, dans l'ordre de MEMBERS : (en-avant
 . vers-la-droite), en mètres, dans le repère du groupe.")
    (facing :initarg :facing :accessor group-facing :type single-float
-           :documentation "Orientation du front du groupe, en radians."))
+           :documentation "Orientation du front du groupe, en radians.")
+   (free-places :initarg :free-places :accessor group-free-places
+                :documentation "PLACES prises quand le groupe s'est formé (formation :FREE).")
+   (formation :initform :free :accessor group-formation
+              :documentation "Formation du groupe, une de *GROUP-FORMATIONS*."))
   (:documentation "Régiments qui marchent ensemble en gardant leurs places relatives."))
 
 (defun group-active-p (regiment)
@@ -75,6 +81,11 @@ fronts compris (REGIMENT-FRONT-WIDTH)."
                  (setf left (min left (- (cdr place) half))
                        right (max right (+ (cdr place) half)))))
     (values left right)))
+
+(defun regiment-half-depth (regiment)
+  "Demi-profondeur de REGIMENT en formation, en mètres."
+  (* 0.5f0 (max 0 (1- (regiment-depth regiment)))
+     (formation-spacing (regiment-formation regiment))))
 
 (defun regiment-front-width (regiment)
   "Largeur du front de REGIMENT en formation, en mètres."
@@ -134,19 +145,145 @@ la direction moyenne de leurs fronts. Renvoie le groupe, ou NIL."
                          (float (atan fy fx) 1f0)
                          (formation-facing (regiment-formation (first regiments)))))
              (c (cos facing)) (s (sin facing))
-             (group (make-instance
-                     'regiment-group
-                     :members regiments
-                     :places (loop for (rx ry) in centers
-                                   for dx = (- rx cx) for dy = (- ry cy)
-                                   collect (cons (float (+ (* dx c) (* dy s)) 1f0)
-                                                 (float (- (* dy c) (* dx s)) 1f0)))
-                     :facing facing)))
+             (places (loop for (rx ry) in centers
+                           for dx = (- rx cx) for dy = (- ry cy)
+                           collect (cons (float (+ (* dx c) (* dy s)) 1f0)
+                                         (float (- (* dy c) (* dx s)) 1f0))))
+             (group (make-instance 'regiment-group :members regiments :places places
+                                                   :free-places (copy-tree places)
+                                                   :facing facing)))
         (dolist (regiment regiments)
           (setf (regiment-group regiment) group))
         (refresh-group-pace group)
         (push group (battle-groups battle))
         group))))
+
+;;; Formations prédéfinies. Chacune range les régiments qui tiennent dans le
+;;; repère du groupe, premiers rangs alignés par rangée, en gardant l'ordre où
+;;; ils sont : de gauche à droite dans une rangée, de l'avant à l'arrière d'une
+;;; rangée à l'autre.
+
+(defparameter *group-formations* '(:free :line :two-lines :tercio :column)
+  "Formations d'un groupe : Libre (les places du moment où il s'est formé),
+Ligne, Deux lignes, Tercio (piques au centre, tireurs sur les flancs, les
+autres derrière), Colonne.")
+
+(defparameter *group-formation-gap* 3f0
+  "Intervalle, en mètres, entre deux régiments voisins d'une rangée.")
+
+(defparameter *group-row-gap* 8f0
+  "Distance, en mètres, des derniers rangs d'une rangée aux premiers de la suivante.")
+
+(defun group-frame-positions (group soldiers)
+  "Régiments du groupe qui tiennent, avec la place où ils sont dans son repère,
+autour de leur centre moyen : liste de (régiment en-avant vers-la-droite)."
+  (let* ((active (remove-if-not #'group-active-p (group-members group)))
+         (centers (mapcar (lambda (r) (multiple-value-list (regiment-centroid r soldiers))) active))
+         (n (max 1 (length active)))
+         (cx (/ (reduce #'+ centers :key #'first) n))
+         (cy (/ (reduce #'+ centers :key #'second) n))
+         (c (cos (group-facing group))) (s (sin (group-facing group))))
+    (loop for r in active
+          for (x y) in centers
+          for dx = (- x cx) for dy = (- y cy)
+          collect (list r (+ (* dx c) (* dy s)) (- (* dy c) (* dx s))))))
+
+(defun row-places (regiments front)
+  "Places de REGIMENTS (de gauche à droite) côte à côte, centrés, premiers rangs
+sur la ligne FRONT : (values alist régiment -> place, profondeur de la rangée)."
+  (let* ((widths (mapcar #'regiment-front-width regiments))
+         (edge (* -0.5f0 (+ (reduce #'+ widths)
+                            (* *group-formation-gap* (max 0 (1- (length regiments)))))))
+         (depth 0f0))
+    (values (loop for r in regiments
+                  for w in widths
+                  collect (cons r (cons (- front (regiment-half-depth r)) (+ edge (* 0.5f0 w))))
+                  do (incf edge (+ w *group-formation-gap*))
+                     (setf depth (max depth (+ 1f0 (* 2f0 (regiment-half-depth r))))))
+            depth)))
+
+(defun formation-layout (kind positions)
+  "Places de la formation KIND (pas :FREE) pour POSITIONS, liste de (régiment
+en-avant vers-la-droite) : alist régiment -> (en-avant . vers-la-droite)."
+  (flet ((lateral (list) (mapcar #'first (sort (copy-list list) #'< :key #'third)))
+         (by-front (list) (sort (copy-list list) #'> :key #'second))
+         (rows (rows)
+           ;; Rangées l'une derrière l'autre.
+           (let ((front 0f0))
+             (loop for row in rows
+                   when row
+                     append (multiple-value-bind (places depth) (row-places row front)
+                              (decf front (+ depth *group-row-gap*))
+                              places)))))
+    (ecase kind
+      (:line (rows (list (lateral positions))))
+      (:column (rows (mapcar (lambda (p) (list (first p))) (by-front positions))))
+      (:two-lines
+       (let* ((sorted (by-front positions))
+              (half (ceiling (length sorted) 2)))
+         (rows (list (lateral (subseq sorted 0 half)) (lateral (subseq sorted half))))))
+      (:tercio
+       (let* ((shooters (remove-if-not (lambda (p) (ranged-regiment-p (first p))) positions))
+              (pikes (remove-if-not (lambda (p) (eq (regiment-role (first p)) :pikes)) positions))
+              (centre (or pikes
+                          (remove-if (lambda (p) (or (ranged-regiment-p (first p))
+                                                     (eq (regiment-role (first p)) :cavalry)))
+                                     positions)))
+              (others (set-difference positions (append centre shooters))))
+         (if (or (null centre) (null shooters))
+             (rows (list (lateral positions)))
+             (multiple-value-bind (places depth) (row-places (lateral centre) 0f0)
+               (let* ((sorted (lateral shooters))
+                      (n (length sorted))
+                      ;; Le tireur du milieu (nombre impair) va du côté où il est.
+                      (left-count (if (and (oddp n)
+                                           (minusp (third (find (nth (floor n 2) sorted) shooters
+                                                                :key #'first))))
+                                      (ceiling n 2)
+                                      (floor n 2)))
+                      (left (reverse (subseq sorted 0 left-count)))
+                      (right (subseq sorted left-count))
+                      (half (* 0.5f0 (+ (reduce #'+ (mapcar #'first centre)
+                                                :key #'regiment-front-width)
+                                        (* *group-formation-gap* (1- (length centre)))))))
+                 (flet ((wing (list sign)
+                          (let ((edge (+ half *group-formation-gap*)))
+                            (loop for r in list
+                                  for w = (regiment-front-width r)
+                                  collect (cons r (cons (- (regiment-half-depth r))
+                                                        (* sign (+ edge (* 0.5f0 w)))))
+                                  do (incf edge (+ w *group-formation-gap*))))))
+                   (append places (wing left -1f0) (wing right 1f0)
+                           (and others
+                                (row-places (lateral others) (- (+ depth *group-row-gap*))))))))))))))
+
+(defun set-group-formation (group kind soldiers)
+  "Met GROUP dans la formation KIND : nouvelles places, et chaque régiment qui
+tient y va, le groupe gardant son centre et son front."
+  (let ((positions (group-frame-positions group soldiers)))
+    (when positions
+      (let* ((layout (unless (eq kind :free) (formation-layout kind positions)))
+             (old (group-places group)))
+        (setf (group-places group)
+              (if (eq kind :free)
+                  (copy-tree (group-free-places group))
+                  (loop for r in (group-members group)
+                        for place in old
+                        collect (or (cdr (assoc r layout)) place)))
+              (group-formation group) kind)
+        ;; Le centre moyen des régiments reste où il est.
+        (let* ((active (mapcar #'first positions))
+               (n (length active))
+               (soldier-centers (mapcar (lambda (r) (multiple-value-list (regiment-centroid r soldiers)))
+                                        active))
+               (cx (/ (reduce #'+ soldier-centers :key #'first) n))
+               (cy (/ (reduce #'+ soldier-centers :key #'second) n))
+               (places (mapcar (lambda (r) (nth (position r (group-members group)) (group-places group)))
+                               active))
+               (pa (/ (reduce #'+ places :key #'car) n))
+               (pr (/ (reduce #'+ places :key #'cdr) n)))
+          (multiple-value-bind (ox oy) (group-point 0f0 0f0 (group-facing group) (cons pa pr))
+            (order-group-move group (- cx ox) (- cy oy) (group-facing group))))))))
 
 ;;; Unités de commandement : un groupe, ou un régiment seul. Les marches et la
 ;;; halte se donnent par unité : un régiment groupé y entraîne tout son groupe.

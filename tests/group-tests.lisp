@@ -122,3 +122,79 @@ groupés tirent, les piques non choisies gardent leur ordre."
     (rogue-company::player-order b '(:link (0 1)))
     (finishes (rogue-company::execute-order b '(:disposition (0 1) :tercio)))
     (is (rogue-company::regiment-group (first (regiments b))))))
+
+;;; Formations prédéfinies
+
+(defun formation-battle ()
+  "Piques au centre, un régiment d'arquebusiers à 25 m de chaque côté, des
+rodeleros derrière : quatre rouges face à l'est, groupés (0 1 3 4)."
+  (let ((b (group-battle)))
+    (rogue-company::add-regiment b (rogue-company::dotation-stats :arquebusiers) 105 :side 0 :x 0 :y -25)
+    (rogue-company::add-regiment b (rogue-company::dotation-stats :rodeleros) 105 :side 0 :x -30 :y 0)
+    (run-ticks b 1)
+    (rogue-company::player-order b '(:link (0 1 3 4)))
+    b))
+
+(defun place-of (b k)
+  (let* ((r (aref (rogue-company::battle-regiments b) k))
+         (group (rogue-company::regiment-group r)))
+    (nth (position r (rogue-company::group-members group)) (rogue-company::group-places group))))
+
+(defun front-of (b k)
+  "Ligne des premiers rangs de la place du régiment K, dans le repère du groupe."
+  (+ (car (place-of b k))
+     (rogue-company::regiment-half-depth (aref (rogue-company::battle-regiments b) k))))
+
+(test tercio-puts-the-shooters-on-the-flanks
+  (let ((b (formation-battle)))
+    (rogue-company::player-order b '(:formation (0 1 3 4) :tercio))
+    (is (eq :tercio (rogue-company::group-formation
+                     (rogue-company::regiment-group (first (regiments b))))))
+    (is (near 0 (cdr (place-of b 0)) 0.01) "piques au centre")
+    (is (< (cdr (place-of b 3)) 0 (cdr (place-of b 1))) "tireurs de chaque côté, chacun du sien")
+    (is (near (front-of b 0) (front-of b 1) 0.01) "premiers rangs alignés")
+    (is (near (front-of b 0) (front-of b 3) 0.01))
+    (is (< (front-of b 4) (- (front-of b 0) 8)) "les rodeleros derrière")
+    (is (eq :move (first (rogue-company::regiment-orders (aref (rogue-company::battle-regiments b) 1))))
+        "chacun va à sa nouvelle place")))
+
+(test line-and-column-formations
+  (let ((b (formation-battle)))
+    (rogue-company::player-order b '(:formation (0 1 3 4) :line))
+    ;; Les rodeleros, derrière les piques, sont au milieu avec elles.
+    (let ((laterals (mapcar (lambda (k) (cdr (place-of b k))) '(3 0 4 1))))
+      (is (< (first laterals) (min (second laterals) (third laterals))
+             (max (second laterals) (third laterals)) (fourth laterals))
+          "de gauche à droite, dans l'ordre où ils sont")
+      (is (every (lambda (k) (near 0 (front-of b k) 0.01)) '(0 1 3 4)) "une seule rangée"))
+    (rogue-company::player-order b '(:formation (0 1 3 4) :column))
+    (let ((fronts (mapcar (lambda (k) (front-of b k)) '(0 1 3 4))))
+      (is (= 4 (length (remove-duplicates fronts :test (lambda (a c) (< (abs (- a c)) 0.5)))))
+          "un régiment par rangée")
+      (is (every (lambda (k) (near 0 (cdr (place-of b k)) 0.01)) '(0 1 3 4)) "dans l'axe"))))
+
+(test two-lines-keep-the-front-ones-in-front
+  (let ((b (formation-battle)))
+    (rogue-company::player-order b '(:formation (0 1 3 4) :two-lines))
+    (is (> (front-of b 0) (front-of b 4)) "les rodeleros, derrière, en seconde ligne")
+    (is (= 2 (length (remove-duplicates (mapcar (lambda (k) (front-of b k)) '(0 1 3 4))
+                                        :test (lambda (a c) (< (abs (- a c)) 0.5))))))))
+
+(test free-formation-restores-the-grouping-places
+  (let* ((b (formation-battle))
+         (before (mapcar (lambda (k) (copy-tree (place-of b k))) '(0 1 3 4))))
+    (rogue-company::player-order b '(:formation (0 1 3 4) :tercio))
+    (rogue-company::player-order b '(:formation (0 1 3 4) :free))
+    (is (equal before (mapcar (lambda (k) (place-of b k)) '(0 1 3 4))))))
+
+(test formation-button-groups-the-selection-first
+  (let* ((b (group-battle))
+         (rs (subseq (regiments b) 0 2)))
+    (rogue-company::choose-group-formation b rs :tercio)
+    (let ((group (rogue-company::regiment-group (first rs))))
+      (is-true group)
+      (is (eq :tercio (rogue-company::group-formation group)))
+      (is (eq group (rogue-company::selection-group rs))))
+    (is (equal '((:link (0 1)) (:formation (0 1) :tercio))
+               (map 'list #'cdr (rogue-company::battle-order-log b)))
+        "deux ordres au journal")))

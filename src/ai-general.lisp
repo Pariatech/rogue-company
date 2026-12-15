@@ -223,6 +223,7 @@ piques. Les groupes du camp sans piques de la ligne se défont."
                   ;; Rangé autour des piques, qui ne bougent pas.
                   (let ((facing (formation-facing (regiment-formation pike))))
                     (setf (group-places new) (ai-group-places pike sleeves)
+                          (group-free-places new) (copy-tree (group-places new))
                           (group-facing new) facing)
                     (multiple-value-bind (px py) (regiment-centroid pike soldiers)
                       (order-group-move new px py facing))))))))))

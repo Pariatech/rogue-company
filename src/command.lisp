@@ -17,7 +17,10 @@
 ;;; sur un groupe le défait. Ctrl (ou Cmd) + 1 à 9 : la sélection va sur ce
 ;;; chiffre et, de deux régiments ou plus, en forme un groupe (places prises
 ;;; là, gardées ensuite) ; 1 à 9 la rappelle (Maj : l'ajoute), deux fois de suite centre la
-;;; caméra dessus. T : halte sur place. E : exercice suivant (carré pour les piques, exercices
+;;; caméra dessus. Avec deux régiments ou plus choisis, une barre de boutons en
+;;; bas à droite : Grouper / Dégrouper, et les formations du groupe (Libre,
+;;; Ligne, Deux lignes, Tercio, Colonne ; groups.lisp), qui groupent d'abord la
+;;; sélection au besoin. T : halte sur place. E : exercice suivant (carré pour les piques, exercices
 ;;; de tir pour les tireurs). P : posture suivante.
 ;;;
 ;;; Les fonctions d'ordre prennent la bataille et des coordonnées du monde, sans
@@ -274,6 +277,7 @@ nombres, mots-clés), pour qu'il s'écrive et se relise tel quel :
   (:charge camps)                         ORDER-CHARGE (C)
   (:link indices)                         GROUP-REGIMENTS (L, groups.lisp)
   (:unlink indices)                       UNGROUP-REGIMENTS
+  (:formation indices formation)          SET-GROUP-FORMATION, groupe du premier
   (:disposition indices disposition)      ancien ordre (Tercio), sans effet : les
                                           replays d'avant les groupes se relisent"
   (let ((regiments (battle-regiments battle)))
@@ -296,6 +300,10 @@ nombres, mots-clés), pour qu'il s'écrive et se relise tel quel :
           (:charge (order-charge battle :sides (first args)))
           (:link (group-regiments battle (pick (first args))))
           (:unlink (ungroup-regiments battle (pick (first args))))
+          (:formation (destructuring-bind (indices formation) args
+                        (let ((group (regiment-group (aref regiments (first indices)))))
+                          (when (and group (member formation *group-formations*))
+                            (set-group-formation group formation (battle-soldiers battle))))))
           (:disposition nil))))))
 
 (defun player-order (battle spec)
@@ -309,13 +317,99 @@ où il prend effet (avant ce tick)."
 ;;; Saisie
 
 (defun mouse-world (camera)
-  (screen->world camera (float (raylib:get-mouse-x) 1f0) (float (raylib:get-mouse-y) 1f0)))
+  (screen->world camera (float (mouse-x) 1f0) (float (mouse-y) 1f0)))
 
 (defun mouse-moved-p (press)
   (and press
-       (> (max (abs (- (raylib:get-mouse-x) (car press)))
-               (abs (- (raylib:get-mouse-y) (cdr press))))
+       (> (max (abs (- (mouse-x) (car press)))
+               (abs (- (mouse-y) (cdr press))))
           *click-slop*)))
+
+;;; Barre de groupe : boutons en bas à droite
+
+(defparameter *group-buttons*
+  '((:group "Grouper") (:free "Libre") (:line "Ligne") (:two-lines "Deux lignes")
+    (:tercio "Tercio") (:column "Colonne"))
+  "Boutons de la barre de groupe : Grouper (ou Dégrouper), puis les formations.")
+
+(defparameter *group-button-text* 16 "Taille nominale du texte des boutons.")
+
+(defun selection-group (regiments)
+  "Le groupe que forment exactement REGIMENTS, ou NIL."
+  (let ((group (and regiments (regiment-group (first regiments)))))
+    (and group
+         (every (lambda (r) (eq (regiment-group r) group)) regiments)
+         (= (length regiments) (length (group-members group)))
+         group)))
+
+(defun toggle-group (battle regiments)
+  "Défait le groupe de REGIMENTS s'ils en forment un, sinon les groupe (deux au moins)."
+  (let ((indices (mapcar #'regiment-index regiments))
+        (group (regiment-group (first regiments))))
+    (cond ((and group (every (lambda (r) (eq (regiment-group r) group)) regiments))
+           (player-order battle (list :unlink indices)))
+          ((rest regiments)
+           (player-order battle (list :link indices))))))
+
+(defun choose-group-formation (battle regiments formation)
+  "Met REGIMENTS dans la formation FORMATION, après les avoir groupés s'ils ne
+forment pas déjà un groupe."
+  (when (rest regiments)
+    (let ((indices (mapcar #'regiment-index regiments)))
+      (unless (selection-group regiments)
+        (player-order battle (list :link indices)))
+      (player-order battle (list :formation indices formation)))))
+
+(defun group-button-label (kind regiments)
+  (if (eq kind :group)
+      (if (selection-group regiments) "Dégrouper" "Grouper")
+      (second (assoc kind *group-buttons*))))
+
+(defmacro do-group-buttons ((kind label x y width height) regiments &body body)
+  "Exécute BODY pour chaque bouton de la barre de groupe, de gauche à droite,
+avec sa place à l'écran. Rien sans au moins deux régiments choisis."
+  (let ((size (gensym)) (pad (gensym)) (total (gensym)) (regs (gensym)) (entry (gensym)))
+    `(let ((,regs ,regiments))
+       (when (rest ,regs)
+         (let* ((,size (text-size *group-button-text*))
+                (,pad 10)
+                (,height (+ ,size 12))
+                (,y (- *window-height* (text-size 16) 20 ,height))
+                (,total (loop for ,entry in *group-buttons*
+                              sum (+ (measure-text (group-button-label (first ,entry) ,regs) ,size)
+                                     (* 2 ,pad) 6)))
+                (,x (- *window-width* 10 ,total)))
+           (dolist (,entry *group-buttons*)
+             (let* ((,kind (first ,entry))
+                    (,label (group-button-label ,kind ,regs))
+                    (,width (+ (measure-text ,label ,size) (* 2 ,pad))))
+               ,@body
+               (incf ,x (+ ,width 6)))))))))
+
+(defun group-button-at (regiments mx my)
+  "Bouton de la barre de groupe sous le point MX, MY de l'écran, ou NIL."
+  (do-group-buttons (kind label x y width height) regiments
+    (declare (ignorable label))
+    (when (and (<= x mx (+ x width)) (<= y my (+ y height)))
+      (return-from group-button-at kind)))
+  nil)
+
+(defun press-group-button (battle regiments kind)
+  (if (eq kind :group)
+      (toggle-group battle regiments)
+      (choose-group-formation battle regiments kind)))
+
+(defun draw-group-buttons (regiments)
+  (let ((group (selection-group regiments))
+        (mx (mouse-x)) (my (mouse-y)))
+    (do-group-buttons (kind label x y width height) regiments
+      (let ((active (and group (eq kind (group-formation group))))
+            (hover (and (<= x mx (+ x width)) (<= y my (+ y height)))))
+        (draw-rectangle x y width height (cond (active '(150 115 40 230))
+                                               (hover '(80 80 90 230))
+                                               (t '(30 30 36 210))))
+        (draw-text label (+ x 10) (+ y 6) (text-size *group-button-text*)
+                   (if active :white :lightgray))))))
 
 (defun ctrl-down-p ()
   (or (key-down-p :key-left-control) (key-down-p :key-right-control)))
@@ -400,10 +494,14 @@ chiffre : la rappelle, deux fois de suite : centre la caméra dessus."
   (let ((shift (or (key-down-p :key-left-shift) (key-down-p :key-right-shift)))
         (move (if (ctrl-down-p) :line :move)))
     (update-hotkeys command battle camera shift)
-    ;; Bouton gauche : clic (choix) ou glisser (cadre).
-    (when (raylib:is-mouse-button-pressed :mouse-button-left)
-      (setf (command-left-press command) (cons (raylib:get-mouse-x) (raylib:get-mouse-y))))
-    (when (and (command-left-press command) (raylib:is-mouse-button-released :mouse-button-left))
+    ;; Bouton gauche : sur la barre de groupe, un bouton ; ailleurs, clic (choix)
+    ;; ou glisser (cadre).
+    (when (mouse-button-pressed-p :mouse-button-left)
+      (let ((button (group-button-at (selected-regiments command battle) (mouse-x) (mouse-y))))
+        (if button
+            (press-group-button battle (selected-regiments command battle) button)
+            (setf (command-left-press command) (cons (mouse-x) (mouse-y))))))
+    (when (and (command-left-press command) (mouse-button-released-p :mouse-button-left))
       (let ((press (command-left-press command)))
         (setf (command-left-press command) nil)
         (if (mouse-moved-p press)
@@ -455,12 +553,7 @@ chiffre : la rappelle, deux fois de suite : centre la caméra dessus."
         (player-order battle (list :halt (mapcar #'regiment-index regiments))))
       ;; L : groupe les régiments choisis, ou défait leur groupe s'ils en forment un.
       (when (and regiments (key-pressed-p :key-l))
-        (let ((indices (mapcar #'regiment-index regiments))
-              (group (regiment-group (first regiments))))
-          (cond ((and group (every (lambda (r) (eq (regiment-group r) group)) regiments))
-                 (player-order battle (list :unlink indices)))
-                ((rest regiments)
-                 (player-order battle (list :link indices))))))
+        (toggle-group battle regiments))
       (when (key-pressed-p :key-e)
         (dolist (regiment regiments)
           (when (drill-choices regiment)
@@ -638,7 +731,8 @@ régiments qui tiennent, dans le repère du groupe."
   (let* ((key (list (regiment-alive regiment) (round (regiment-morale regiment))
                     (round (* 10 (regiment-disorder regiment)))
                     (shown-orders regiment) (regiment-drill regiment) (regiment-stance regiment)
-                    (and (regiment-group regiment) t) (regiment-hotkey command regiment)))
+                    (and (regiment-group regiment) (group-formation (regiment-group regiment)))
+                    (regiment-hotkey command regiment)))
          (cached (gethash (regiment-index regiment) (command-panel command))))
     (if (and cached (equal (car cached) key))
         (cdr cached)
@@ -650,9 +744,16 @@ régiments qui tiennent, dans le repère du groupe."
                             (order-text regiment battle)
                             (or (cdr (assoc (regiment-drill regiment) *drill-names*)) "")
                             (or (cdr (assoc (regiment-stance regiment) *stance-names*)) "")
-                            (and (regiment-group regiment) "groupé"))))
+                            (let ((group (regiment-group regiment)))
+                              (and group (if (eq (group-formation group) :free)
+                                             "groupé"
+                                             (format nil "groupé, ~a"
+                                                     (group-formation-name group))))))))
           (setf (gethash (regiment-index regiment) (command-panel command)) (cons key text))
           text))))
+
+(defun group-formation-name (group)
+  (second (assoc (group-formation group) *group-buttons*)))
 
 (defun draw-command (command battle camera &optional preview)
   "Sélection, ordres des régiments choisis, cadre en cours et panneau d'état.
@@ -718,4 +819,5 @@ les régiments du joueur (DRAW-ORDERS-PREVIEW)."
                         (+ 8 (* line-height (length shown))) '(0 0 0 170))
         (loop for line in shown
               for y from top by line-height
-              do (draw-text line 10 y size :white))))))
+              do (draw-text line 10 y size :white))))
+    (draw-group-buttons regiments)))

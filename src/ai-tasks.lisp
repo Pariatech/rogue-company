@@ -258,11 +258,6 @@ ses tireurs (FIRE-INSTEAD-P), ceux de son groupe qui n'ont pas de cible."
 
 ;;; Places
 
-(defun regiment-half-depth (regiment)
-  "Demi-profondeur de REGIMENT en formation, en mètres."
-  (* 0.5f0 (max 0 (1- (regiment-depth regiment)))
-     (formation-spacing (regiment-formation regiment))))
-
 (defun line-half-depth (plan battle)
   "Demi-profondeur du régiment le plus profond de la ligne de PLAN."
   (loop for k in (plan-line plan)
