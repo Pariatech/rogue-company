@@ -513,6 +513,7 @@ assez près de leur place pour qu'ils ne le lâchent pas aussitôt
 (*AI-SCREEN-LEASH*) ; sinon ils la rejoignent, au pas de leurs piques : trop en
 avant d'elles (AHEAD-OF-ANCHOR-P), ils vont à leur place auprès d'elles, là où
 elles sont."
+  (declare (ignore plan))
   (let ((anchor (aref (battle-regiments battle) (getf task :anchor))))
     (multiple-value-bind (x y facing) (sleeve-place battle regiment anchor)
       (when x

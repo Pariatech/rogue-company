@@ -15,7 +15,8 @@
 ;;; L : groupe les régiments choisis : une marche ou une halte donnée à l'un
 ;;; d'eux replace tout le groupe, positions relatives gardées (groups.lisp) ; L
 ;;; sur un groupe le défait. Ctrl (ou Cmd) + 1 à 9 : la sélection va sur ce
-;;; chiffre ; 1 à 9 la rappelle (Maj : l'ajoute), deux fois de suite centre la
+;;; chiffre et, de deux régiments ou plus, en forme un groupe (places prises
+;;; là, gardées ensuite) ; 1 à 9 la rappelle (Maj : l'ajoute), deux fois de suite centre la
 ;;; caméra dessus. T : halte sur place. E : exercice suivant (carré pour les piques, exercices
 ;;; de tir pour les tireurs). P : posture suivante.
 ;;;
@@ -363,13 +364,27 @@ la sélection). Renvoie la nouvelle sélection, ou NIL si DIGIT est vide."
       (setf (camera-x camera) (/ sx (length regiments))
             (camera-y camera) (/ sy (length regiments))))))
 
+(defun hotkey-group (command battle digit)
+  "Groupe les régiments de la sélection de COMMAND, rangée sur DIGIT, s'ils sont
+deux ou plus et ne forment pas déjà ce groupe : leurs places sont prises là où
+ils sont, et gardées à chaque marche (groups.lisp)."
+  (declare (ignore digit))
+  (let ((regiments (selected-regiments command battle)))
+    (when (rest regiments)
+      (let ((group (regiment-group (first regiments))))
+        (unless (and group
+                     (every (lambda (r) (eq (regiment-group r) group)) regiments)
+                     (= (length regiments) (length (group-members group))))
+          (player-order battle (list :link (mapcar #'regiment-index regiments))))))))
+
 (defun update-hotkeys (command battle camera shift)
-  "Ctrl (ou Cmd) + chiffre : range la sélection ; chiffre : la rappelle, deux
-fois de suite : centre la caméra dessus."
+  "Ctrl (ou Cmd) + chiffre : range la sélection et la groupe (HOTKEY-GROUP) ;
+chiffre : la rappelle, deux fois de suite : centre la caméra dessus."
   (loop for digit from 1 to 9
         when (some #'key-pressed-p (aref *hotkey-keys* digit))
           do (if (or (ctrl-down-p) (key-down-p :key-left-super) (key-down-p :key-right-super))
-                 (assign-hotkey command digit)
+                 (progn (assign-hotkey command digit)
+                        (hotkey-group command battle digit))
                  (let ((now (/ (get-internal-real-time) (float internal-time-units-per-second)))
                        (last (command-last-recall command)))
                    (when (recall-hotkey command battle digit shift)

@@ -159,3 +159,26 @@ que sur un chiffre, et un mort n'est plus rappelé."
     (is (equal '(0 1) (sort (copy-list (rogue-company::command-selection command)) #'<)))
     (setf (rogue-company::regiment-alive (first (regiments b))) 0)
     (is (null (rogue-company::recall-hotkey command b 1)) "les morts ne reviennent pas")))
+
+(test hotkey-groups-the-selection
+  "Ctrl + chiffre groupe la sélection : places prises là, gardées à la marche
+suivante même si un régiment s'est écarté entre-temps."
+  (let* ((b (command-battle))
+         (command (make-instance 'rogue-company::player-command))
+         (rs (regiments b)))
+    (setf (rogue-company::command-selection command) '(0 1))
+    (rogue-company::assign-hotkey command 1)
+    (rogue-company::hotkey-group command b 1)
+    (let ((group (rogue-company::regiment-group (first rs))))
+      (is-true group)
+      (is (eq group (rogue-company::regiment-group (second rs))))
+      (rogue-company::hotkey-group command b 1)
+      (is (eq group (rogue-company::regiment-group (first rs))) "déjà groupés : inchangé"))
+    ;; Les arquebusiers s'écartent seuls, puis le groupe marche : ils reprennent
+    ;; leur place, à 40 m des piques.
+    (rogue-company::order-move (second rs) 0 60 0)
+    (loop repeat 300 do (rogue-company::battle-tick b))
+    (rogue-company::command-move b (rogue-company::selected-regiments command b) 50 0 0)
+    (is (near 40 (- (third (rogue-company::regiment-orders (second rs)))
+                    (third (rogue-company::regiment-orders (first rs))))
+              0.5))))
