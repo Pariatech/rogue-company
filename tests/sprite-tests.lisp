@@ -30,6 +30,7 @@ clip de CLIP-NAMES dans ses colonnes, rectangles sous la grille des surimpressio
                        '(:repos :marche :garde-pique :attaque-pique :garde-epee :attaque-epee
                          :etourdi :mort :marche-pique))
     (check-voxel-sheet description :porte-enseigne '(:repos :marche :etourdi :mort))
+    (check-voxel-sheet description :porte-enseigne-arquebusier '(:repos :marche :etourdi :mort))
     (check-voxel-sheet description :arquebusier
                        '(:repos :marche :garde-epee :attaque-epee :etourdi :mort :joue :tir
                          :abaisse :recharge :releve :epaule :joue-genou :joue-courbe

@@ -86,6 +86,34 @@ blanc :solid."
                      (team-pixel-p (aref image y x 0) (aref image y x 1) (aref image y x 2)))
             (setf brightest (max brightest (aref image y x 0)))))))))
 
+(defparameter *sheet-columns* 2
+  "Colonnes où se rangent les planches de voxelite sous la grille : empilées
+sur une seule, l'atlas dépasserait 8192 px de haut, la limite de taille de
+texture de certaines cartes graphiques.")
+
+(defun place-sheets (sheets)
+  "Place de chaque planche (avec son masque dessous, 2 × sa hauteur) : liste de
+(x y) depuis le haut de la zone des planches, dans l'ordre de SHEETS ; puis la
+largeur et la hauteur de la zone. La plus haute d'abord, dans la colonne la moins
+remplie."
+  (let* ((n (min *sheet-columns* (max 1 (length sheets))))
+         (heights (make-array n :initial-element 0))
+         (widths (make-array n :initial-element 0))
+         (column-of (make-hash-table :test #'eq))
+         (top-of (make-hash-table :test #'eq)))
+    (dolist (sheet (sort (copy-list sheets) #'> :key (lambda (sheet) (array-dimension (third sheet) 0))))
+      (let ((k (position (reduce #'min heights) heights))
+            (image (third sheet)))
+        (setf (gethash sheet column-of) k
+              (gethash sheet top-of) (aref heights k))
+        (incf (aref heights k) (* 2 (array-dimension image 0)))
+        (setf (aref widths k) (max (aref widths k) (array-dimension image 1)))))
+    (let ((lefts (loop for k below n for x = 0 then (+ x (aref widths (1- k))) collect x)))
+      (values (mapcar (lambda (sheet) (list (nth (gethash sheet column-of) lefts) (gethash sheet top-of)))
+                      sheets)
+              (reduce #'+ widths)
+              (reduce #'max heights :initial-value 0)))))
+
 (defun build ()
   (let* ((overlays (overlay-images))
          (images (loop for (nil . images) in overlays append images))
@@ -95,14 +123,15 @@ blanc :solid."
          (rows (* 2 (length overlays)))
          (sheets (read-voxel-sheets))
          (grid-height (* cell rows))
-         (width (reduce #'max sheets :key (lambda (sheet) (array-dimension (third sheet) 1))
-                                     :initial-value (* cell columns)))
-         (height (+ grid-height
-                    (* 2 (reduce #'+ sheets :key (lambda (sheet) (array-dimension (third sheet) 0))))))
-         (atlas (make-array (* width height 4) :element-type '(unsigned-byte 8)
-                                               :initial-element 0))
+         (places nil) (sheets-width 0) (sheets-height 0)
+         (width 0) (height 0)
+         (atlas nil)
          (row 0)
          (team 0))
+    (multiple-value-setq (places sheets-width sheets-height) (place-sheets sheets))
+    (setf width (max (* cell columns) sheets-width)
+          height (+ grid-height sheets-height)
+          atlas (make-array (* width height 4) :element-type '(unsigned-byte 8) :initial-element 0))
     (labels ((put (x y r g b a)
                (let ((i (* 4 (+ x (* y width)))))
                  (setf (aref atlas i) r (aref atlas (+ i 1)) g
@@ -133,9 +162,11 @@ blanc :solid."
                                 (incf row 2))))))
         (format t "Surimpressions : ~{~(~a~) ~}~%~d pixels de camp~%"
                 (mapcar #'first description) team)
-        (let ((y0 grid-height) (sheet-descriptions '()))
-          ;; Chaque planche, puis son masque juste dessous.
+        (let ((sheet-descriptions '()))
+          ;; Chaque planche à sa place (PLACE-SHEETS), puis son masque juste dessous.
           (loop for (name sheet image) in sheets
+                for (x0 top) in places
+                for y0 = (+ grid-height top)
                 for h = (array-dimension image 0)
                 for brightest = (let ((b 1))
                                   (dotimes (y h b)
@@ -150,11 +181,11 @@ blanc :solid."
                          (let ((r (aref image y x 0)) (g (aref image y x 1))
                                (b (aref image y x 2)) (a (aref image y x 3)))
                            (when (> a 0)
-                             (put x (+ y0 y) r g b a)
+                             (put (+ x0 x) (+ y0 y) r g b a)
                              (when (shaded-team-pixel-p r g b)
                                (incf count)
                                (let ((gray (min 255 (round (* 255 r) brightest))))
-                                 (put x (+ y0 h y) gray gray gray a)))))))
+                                 (put (+ x0 x) (+ y0 h y) gray gray gray a)))))))
                      (format t "Planche ~a : ~d pixels de camp~%" name count))
                    (push (list (to-keyword name)
                                :cell (getf sheet :cell) :columns (getf sheet :columns)
@@ -163,10 +194,11 @@ blanc :solid."
                                ;; Rectangles déplacés dans l'atlas.
                                :frames (map 'vector (lambda (f)
                                                       (destructuring-bind (x y w h dx dy) f
-                                                        (list x (if (zerop w) 0 (+ y y0)) w h dx dy)))
+                                                        (if (zerop w)
+                                                            (list x 0 w h dx dy)
+                                                            (list (+ x x0) (+ y y0) w h dx dy))))
                                             (getf sheet :frames)))
-                         sheet-descriptions)
-                   (incf y0 (* 2 h)))
+                         sheet-descriptions))
           (setf description (list :overlays description :sheets (nreverse sheet-descriptions))))
         (let ((png (make-instance 'zpng:png :color-type :truecolor-alpha
                                             :width width :height height :image-data atlas)))

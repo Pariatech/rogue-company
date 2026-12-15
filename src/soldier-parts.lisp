@@ -209,10 +209,14 @@ debout, à genoux, courbé : en avant, à droite de l'axe du soldat et en hauteu
 en mètres (blocs × 0,0625), mesurée dans le modèle.")
 
 (defun voxel-bearer-p (regiment atlas)
-  "Vrai si le porteur de REGIMENT se dessine avec la planche du porte-enseigne."
-  (and *voxel-soldiers* (atlas-sheet atlas :porte-enseigne) (atlas-sheet atlas :piquier)
-       (= 1 (regiment-weapon-look regiment))
-       (not (getf (stats-loadout (regiment-stats regiment)) :mount))))
+  "Vrai si le porteur de REGIMENT se dessine avec une planche de porte-enseigne
+(piquiers, ou arquebusiers et mousquetaires : même hampe)."
+  (and *voxel-soldiers*
+       (not (getf (stats-loadout (regiment-stats regiment)) :mount))
+       (case (regiment-weapon-look regiment)
+         (1 (and (atlas-sheet atlas :porte-enseigne) (atlas-sheet atlas :piquier)))
+         (4 (and (atlas-sheet atlas :porte-enseigne-arquebusier) (atlas-sheet atlas :arquebusier)))
+         (t nil))))
 
 (defun bearer-finial-length (voxel)
   "Longueur de la pointe dorée de la hampe, en mètres : le drapeau pend dessous."
@@ -583,6 +587,14 @@ rester celle d'un banc d'essai sans fenêtre."
          (aq-anchor-y (if arquebusier (voxel-sheet-anchor-y arquebusier) vx-anchor-y))
          (aq-mask-dy (if arquebusier (voxel-sheet-mask-dy arquebusier) vx-mask-dy))
          (aq-clips (if arquebusier (voxel-sheet-clips arquebusier) vx-clips))
+         ;; Porte-enseigne des arquebusiers : sa planche, ou les morceaux sans elle.
+         (porte-aq (atlas-sheet atlas :porte-enseigne-arquebusier))
+         (pa-frames (if porte-aq (voxel-sheet-frames porte-aq) vx-frames))
+         (pa-rows (if porte-aq (voxel-sheet-rows porte-aq) vx-rows))
+         (pa-anchor-x (if porte-aq (voxel-sheet-anchor-x porte-aq) vx-anchor-x))
+         (pa-anchor-y (if porte-aq (voxel-sheet-anchor-y porte-aq) vx-anchor-y))
+         (pa-mask-dy (if porte-aq (voxel-sheet-mask-dy porte-aq) vx-mask-dy))
+         (pa-clips (if porte-aq (voxel-sheet-clips porte-aq) vx-clips))
          (muzzles *voxel-muzzles*)
          (voxel-height-scale (the single-float *voxel-height-scale*))
          ;; Images de planche écoulées depuis le début de la bataille.
@@ -601,6 +613,8 @@ rester celle d'un banc d'essai sans fenêtre."
              (type fixnum pe-rows pe-anchor-x pe-anchor-y pe-mask-dy)
              (type (simple-array fixnum (*)) aq-frames) (type (simple-array fixnum (64)) aq-clips)
              (type fixnum aq-rows aq-anchor-x aq-anchor-y aq-mask-dy)
+             (type (simple-array fixnum (*)) pa-frames) (type (simple-array fixnum (64)) pa-clips)
+             (type fixnum pa-rows pa-anchor-x pa-anchor-y pa-mask-dy)
              (type (simple-array single-float (9)) muzzles) (type single-float voxel-height-scale))
     (declare (type fixnum count tick)
              (type single-float recoil-distance)
@@ -732,11 +746,11 @@ rester celle d'un banc d'essai sans fenêtre."
                      (type fixnum direction frame regiment-index weapon hand shield-frame)
                      (type (integer 0 255) team-r team-g team-b))
             (if (or (and voxel-on (= weapon 1) (not mounted) (or (not bearer) porte))
-                    (and arquebusier (= weapon 4) (not mounted) (not bearer)))
-                ;; Piquier de voxelite, son porte-enseigne, ou arquebusier : une
-                ;; image de la planche selon son état.
+                    (and arquebusier (= weapon 4) (not mounted) (or (not bearer) porte-aq)))
+                ;; Piquier ou arquebusier de voxelite, ou leur porte-enseigne :
+                ;; une image de la planche selon son état.
                 (let* ((gun (= weapon 4))
-                       (clips (cond (bearer pe-clips) (gun aq-clips) (t vx-clips)))
+                       (clips (cond ((and bearer gun) pa-clips) (bearer pe-clips) (gun aq-clips) (t vx-clips)))
                        ;; Tireur : debout (0), à genoux (1) ou courbé (2).
                        (posture (cond ((< rank (aref regiment-crouch regiment-index)) 1)
                                       ((= rank (aref regiment-stoop regiment-index)) 2)
@@ -814,10 +828,13 @@ rester celle d'un banc d'essai sans fenêtre."
                            (play +clip-marche+ (- (/ phase two-pi) (ffloor (/ phase two-pi)))))
                           (t (cycle +clip-repos+))))
                   (let ((base (* 6 (+ (* (+ (aref clips (* 2 clip)) frame)
-                                         (cond (bearer pe-rows) (gun aq-rows) (t vx-rows)))
+                                         (cond ((and bearer gun) pa-rows) (bearer pe-rows) (gun aq-rows) (t vx-rows)))
                                       (voxel-row facing)))))
                     (declare (type fixnum base))
-                    (cond (bearer
+                    (cond ((and bearer gun)
+                           (voxel-quad pa-frames base pa-anchor-x pa-anchor-y pa-mask-dy sx sy 255
+                                       team-r team-g team-b))
+                          (bearer
                            (voxel-quad pe-frames base pe-anchor-x pe-anchor-y pe-mask-dy sx sy 255
                                        team-r team-g team-b))
                           (gun
