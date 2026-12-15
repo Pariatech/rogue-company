@@ -148,9 +148,13 @@ le sens de la marche. Un groupe replace ses régiments à leurs places."
 
 (defun sync-group-facings (regiments places)
   "Après un ordre donné régiment par régiment (PLACES : (régiment x y front)),
-l'orientation de chaque groupe touché devient le front de ses régiments."
+l'orientation de chaque groupe touché devient le front de ses régiments, et ils
+marchent au pas du plus lent."
   (dolist (unit (command-units regiments))
     (when (typep unit 'regiment-group)
+      (let ((pace (group-pace (group-members unit))))
+        (dolist (regiment (group-members unit))
+          (when (member regiment regiments) (setf (regiment-pace regiment) pace))))
       (let ((entry (find-if (lambda (e) (eq (regiment-group (first e)) unit)) places)))
         (when entry (setf (group-facing unit) (fourth entry)))))))
 
@@ -200,7 +204,10 @@ vers FACING s'il est donné, sinon dans le sens de la marche."
             do (order-move regiment px py facing))
       (dolist (unit (command-units regiments))
         (when (typep unit 'regiment-group)
-          (setf (group-facing unit) facing))))))
+          (setf (group-facing unit) facing)
+          (let ((pace (group-pace (group-members unit))))
+            (dolist (regiment (group-members unit))
+              (when (member regiment regiments) (setf (regiment-pace regiment) pace)))))))))
 
 (defun command-attack (regiments target &optional melee)
   "Lance chacun de REGIMENTS sur TARGET, groupé ou non. Des tireurs attaquent à

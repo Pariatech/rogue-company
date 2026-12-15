@@ -80,8 +80,8 @@ basses et arquebuses en joue, même sans ordre d'attaque.")
    (group :initform nil :accessor regiment-group
           :documentation "Groupe de régiments auquel il appartient (groups.lisp), ou NIL.")
    (pace :initform 0f0 :accessor regiment-pace :type single-float
-         :documentation "Pas de marche imposé par son groupe, en m/s (celui du plus lent),
-ou 0 : le sien.")
+         :documentation "Pas de marche imposé par une marche de son groupe, en m/s (celui
+du plus lent), ou 0 : le sien. ORDER-MOVE le remet à 0, ORDER-GROUP-MOVE le pose.")
    (crouch :initform 0 :accessor regiment-crouch :type fixnum
            :documentation "Feu par rang : premiers rangs accroupis après avoir tiré.")
    (volley-timer :initform 0 :accessor regiment-volley-timer :type fixnum
@@ -147,7 +147,10 @@ se recalculent au tick suivant."
           (regiment-holding-p regiment) nil
           (regiment-chasing-p regiment) nil
           (regiment-reform-pending-p regiment) t
-          (regiment-slots-dirty-p regiment) t))
+          (regiment-slots-dirty-p regiment) t
+          ;; Seul, à son pas ; une marche de groupe impose le sien après
+          ;; (ORDER-GROUP-MOVE, groups.lisp).
+          (regiment-pace regiment) 0f0))
   regiment)
 
 ;;; Systèmes

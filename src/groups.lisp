@@ -3,10 +3,12 @@
 ;;; Groupes de régiments. Le joueur groupe des régiments (L) : le groupe a un
 ;;; centre, une orientation et, pour chaque régiment, une place relative (en
 ;;; avant, vers la droite du front du groupe), prise là où il est au moment de
-;;; grouper. Un ordre de marche ou une halte donné à un régiment du groupe
-;;; replace tout le groupe autour de son centre, tourné avec lui, au pas du plus
-;;; lent (REGIMENT-PACE, lu par MOVE-REGIMENT) : les positions relatives sont
-;;; gardées pendant les mouvements. Une formation prédéfinie (Ligne, Deux
+;;; grouper. Un ordre de marche ou une halte donné au groupe entier (choisi par
+;;; sa touche, ou tous ses régiments à la souris) le replace autour de son
+;;; centre, tourné avec lui, au pas du plus lent (REGIMENT-PACE, lu par
+;;; MOVE-REGIMENT) : les positions relatives sont gardées pendant les
+;;; mouvements. Un régiment choisi seul marche seul, à son pas, et garde sa place
+;;; dans le groupe pour la marche suivante du groupe. Une formation prédéfinie (Ligne, Deux
 ;;; lignes, Tercio, Colonne, boutons de command.lisp) refait ces places ; Libre
 ;;; reprend celles du moment où le groupe s'est formé. Pour le reste, chaque régiment reste seul :
 ;;; ses stats, son moral, son exercice, son ciblage, ses attaques. Un régiment
@@ -65,10 +67,13 @@ front vers FACING : liste de (régiment x y front)."
                     (list regiment px py (float facing 1f0)))))
 
 (defun order-group-move (group x y facing)
-  "Envoie GROUP en X, Y, front vers FACING : chaque régiment qui tient à sa place."
+  "Envoie GROUP en X, Y, front vers FACING : chaque régiment qui tient à sa place,
+au pas du plus lent."
   (setf (group-facing group) (float facing 1f0))
-  (loop for (regiment px py front) in (group-placements group x y facing)
-        do (order-move regiment px py front)))
+  (let ((pace (group-pace (group-members group))))
+    (loop for (regiment px py front) in (group-placements group x y facing)
+          do (order-move regiment px py front)
+             (setf (regiment-pace regiment) pace))))
 
 (defun group-lateral-extent (group)
   "Étendue latérale du groupe, de son centre, en mètres : (values gauche droite),
@@ -109,9 +114,12 @@ voulus, même avant qu'il se soit reformé."
   (reduce #'min regiments :key (lambda (r) (stats-speed (regiment-stats r)))))
 
 (defun refresh-group-pace (group)
+  "Ses régiments qui marchent ensemble (au pas imposé) prennent le pas du plus
+lent, après un changement de membres."
   (let ((pace (group-pace (group-members group))))
     (dolist (regiment (group-members group))
-      (setf (regiment-pace regiment) pace))))
+      (when (plusp (regiment-pace regiment))
+        (setf (regiment-pace regiment) pace)))))
 
 (defun ungroup-regiments (battle regiments)
   "Sort REGIMENTS de leurs groupes ; un groupe qui n'a plus qu'un régiment se
@@ -291,14 +299,22 @@ tient y va, le groupe gardant son centre et son front."
             (order-group-move group (- cx ox) (- cy oy) (group-facing group))))))))
 
 ;;; Unités de commandement : un groupe, ou un régiment seul. Les marches et la
-;;; halte se donnent par unité : un régiment groupé y entraîne tout son groupe.
+;;; halte se donnent par unité : un groupe choisi en entier (tous ses régiments
+;;; qui tiennent, par sa touche ou à la souris) marche en un bloc ; un régiment
+;;; choisi sans tout son groupe marche seul, sa place dans le groupe gardée.
+
+(defun whole-group-p (group regiments)
+  "Vrai si REGIMENTS contient tous les régiments de GROUP qui tiennent."
+  (every (lambda (r) (or (not (group-active-p r)) (member r regiments)))
+         (group-members group)))
 
 (defun command-units (regiments)
-  "REGIMENTS rassemblés en unités, dans l'ordre : le groupe d'un régiment groupé
-(une fois), le régiment lui-même sinon."
+  "REGIMENTS rassemblés en unités, dans l'ordre : le groupe d'un régiment dont
+tout le groupe est choisi (une fois), le régiment lui-même sinon."
   (let ((units '()))
     (dolist (regiment regiments)
-      (pushnew (or (regiment-group regiment) regiment) units))
+      (let ((group (regiment-group regiment)))
+        (pushnew (if (and group (whole-group-p group regiments)) group regiment) units)))
     (nreverse units)))
 
 (defun unit-center (unit soldiers)

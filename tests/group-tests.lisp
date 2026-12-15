@@ -35,8 +35,8 @@ tireurs, à sa droite, passent à l'ouest."
   (let* ((b (group-battle))
          (rs (subseq (regiments b) 0 2)))
     (rogue-company::group-regiments b rs)
-    ;; Le joueur ne choisit que les piques : le groupe suit.
-    (rogue-company::command-move b (list (first rs)) 0 100 (/ pi 2))
+    ;; Le groupe entier choisi (par sa touche) : il marche en un bloc.
+    (rogue-company::command-move b rs 0 100 (/ pi 2))
     (destructuring-bind (pikes shooters) rs
       (let ((o1 (rogue-company::regiment-orders pikes))
             (o2 (rogue-company::regiment-orders shooters)))
@@ -93,6 +93,25 @@ tireurs, à sa droite, passent à l'ouest."
                                             (rogue-company::battle-soldiers b))))
 
 ;;; Le reste : chacun pour soi
+
+(test a-lone-member-moves-alone
+  "Un régiment choisi sans son groupe marche seul, à son pas ; la marche
+suivante du groupe entier le remet à sa place."
+  (let* ((b (group-battle))
+         (rs (subseq (regiments b) 0 2)))
+    (rogue-company::group-regiments b rs)
+    (destructuring-bind (pikes shooters) rs
+      (rogue-company::command-move b (list shooters) 0 60 0)
+      (is (equal '(:move 0.0 60.0 0.0) (rogue-company::regiment-orders shooters)))
+      (is (near 0 (third (rogue-company::regiment-orders pikes)) 0.01) "les piques ne bougent pas")
+      (is (zerop (rogue-company::regiment-pace shooters)) "à son pas")
+      (rogue-company::command-move b rs 50 12.5 0)
+      (is (near 25 (- (third (rogue-company::regiment-orders shooters))
+                      (third (rogue-company::regiment-orders pikes)))
+                0.5)
+          "le groupe entier : chacun à sa place")
+      (is (= (rogue-company::regiment-pace pikes) (rogue-company::regiment-pace shooters)))
+      (is (plusp (rogue-company::regiment-pace shooters)) "au pas du plus lent"))))
 
 (test grouped-regiments-attack-one-by-one
   "Un ordre d'attaque va à chaque régiment choisi, pas au groupe : les tireurs
