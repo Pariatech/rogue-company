@@ -3,9 +3,9 @@
 ;;; Commandement du joueur : il choisit des régiments de son camp
 ;;; (*PLAYER-SIDE*) à la souris et leur donne des ordres.
 ;;;
-;;; Clic gauche : choisit le régiment sous la souris (Maj : l'ajoute ou le
-;;; retire) ; dans le vide, vide la sélection. Glisser du clic gauche : cadre de
-;;; sélection. Clic droit : sur un ennemi, l'attaque (à distance pour des
+;;; Clic gauche : choisit le régiment sous la souris (Ctrl ou Cmd : l'ajoute ou
+;;; le retire, comme sur les cartes) ; dans le vide, vide la sélection (sauf
+;;; avec Ctrl). Glisser du clic gauche : cadre de sélection (Ctrl : ajouté). Clic droit : sur un ennemi, l'attaque (à distance pour des
 ;;; tireurs ; Ctrl : au contact) ; ailleurs, marche vers ce
 ;;; point, les régiments choisis gardant leurs places relatives. Glisser du clic
 ;;; droit choisit l'orientation d'arrivée (du point enfoncé vers la souris) ;
@@ -586,8 +586,33 @@ déploiement, un ordre donné pose aussitôt les régiments (ordre :DEPLOY)."
       (when (and zone (> (length (battle-order-log battle)) logged))
         (player-order battle (deploy-order battle zone))))))
 
+(defun toggle-key-down-p ()
+  "Ctrl ou Cmd tenu : ajouter à la sélection ou en retirer."
+  (or (ctrl-down-p) (key-down-p :key-left-super) (key-down-p :key-right-super)))
+
+(defun click-regiment (command regiment add)
+  "Clic gauche sur REGIMENT dans le champ (NIL : dans le vide). Seul, il est
+choisi, ou la sélection se vide ; avec ADD (Ctrl ou Cmd), il est ajouté ou
+retiré, et le vide ne change rien. Il devient le départ d'un Maj + clic sur
+les cartes."
+  (cond ((not (and regiment (commandable-p regiment)))
+         (unless add (setf (command-selection command) nil)))
+        (t
+         (let ((k (regiment-index regiment)))
+           (setf (command-card-anchor command) k
+                 (command-selection command)
+                 (cond ((not add) (list k))
+                       ((member k (command-selection command)) (remove k (command-selection command)))
+                       (t (cons k (command-selection command)))))))))
+
+(defun box-select (command boxed add)
+  "Cadre de sélection : les régiments BOXED, ajoutés à la sélection avec ADD."
+  (setf (command-selection command)
+        (if add (union (command-selection command) boxed) boxed)))
+
 (defun update-command-1 (command battle camera)
   (let ((shift (or (key-down-p :key-left-shift) (key-down-p :key-right-shift)))
+        (add (toggle-key-down-p))
         (move (if (ctrl-down-p) :line :move)))
     (update-hotkeys command battle camera shift)
     ;; Bouton gauche : sur la barre de groupe, un bouton ; ailleurs, clic (choix)
@@ -597,10 +622,7 @@ déploiement, un ordre donné pose aussitôt les régiments (ordre :DEPLOY)."
             (card (card-at battle (mouse-x) (mouse-y))))
         (cond (button (press-group-button battle (selected-regiments command battle) button))
               (card (click-card command battle camera card
-                                (cond (shift :range)
-                                      ((or (ctrl-down-p) (key-down-p :key-left-super)
-                                           (key-down-p :key-right-super))
-                                       :toggle))))
+                                (cond (shift :range) (add :toggle))))
               (t (setf (command-left-press command) (cons (mouse-x) (mouse-y)))))))
     (when (and (command-left-press command) (mouse-button-released-p :mouse-button-left))
       (let ((press (command-left-press command)))
@@ -609,23 +631,9 @@ déploiement, un ordre donné pose aussitôt les régiments (ordre :DEPLOY)."
             (multiple-value-bind (x0 y0) (screen->world camera (float (car press) 1f0)
                                                         (float (cdr press) 1f0))
               (multiple-value-bind (x1 y1) (mouse-world camera)
-                (let ((boxed (regiments-in-box battle x0 y0 x1 y1)))
-                  (setf (command-selection command)
-                        (if shift
-                            (union (command-selection command) boxed)
-                            boxed)))))
+                (box-select command (regiments-in-box battle x0 y0 x1 y1) add)))
             (multiple-value-bind (x y) (mouse-world camera)
-              (let ((regiment (regiment-at battle x y)))
-                (cond ((not (and regiment (commandable-p regiment)))
-                       (unless shift (setf (command-selection command) nil)))
-                      (shift
-                       (let ((k (regiment-index regiment)))
-                         (setf (command-selection command)
-                               (if (member k (command-selection command))
-                                   (remove k (command-selection command))
-                                   (cons k (command-selection command))))))
-                      (t (setf (command-selection command)
-                               (list (regiment-index regiment))))))))))
+              (click-regiment command (regiment-at battle x y) add)))))
     ;; Bouton droit : l'ordre, au point enfoncé ; glisser choisit l'orientation.
     (when (raylib:is-mouse-button-pressed :mouse-button-right)
       (setf (command-right-press command) (cons (raylib:get-mouse-x) (raylib:get-mouse-y))))
