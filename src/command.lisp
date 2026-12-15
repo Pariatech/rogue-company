@@ -244,8 +244,10 @@ fixent la profondeur (salve, feu par rang, salvée) ni en carré."
 
 (defun set-regiment-ranks (battle regiment ranks)
   "Met REGIMENT sur RANKS rangs (de 1 à MAX-RANKS), files refaites d'autant, puis
-reformation ; dans un groupe en formation prédéfinie, le groupe se range à
-nouveau (SET-GROUP-FORMATION), ses largeurs ayant changé."
+reformation sur place. Dans un groupe en formation prédéfinie, les places sont
+refaites (RELAYOUT-GROUP), ses largeurs ayant changé, sans que personne ne
+bouge : le groupe les prendra à sa prochaine marche."
+  (declare (ignore battle))
   (when (ranks-adjustable-p regiment)
     (let ((ranks (max 1 (min (max-ranks regiment) ranks)))
           (formation (regiment-formation regiment)))
@@ -254,8 +256,7 @@ nouveau (SET-GROUP-FORMATION), ses largeurs ayant changé."
             (regiment-reform-pending-p regiment) t
             (regiment-slots-dirty-p regiment) t)
       (let ((group (regiment-group regiment)))
-        (when (and group (not (eq (group-formation group) :free)))
-          (set-group-formation group (group-formation group) (battle-soldiers battle))))))
+        (when group (relayout-group group)))))
   regiment)
 
 (defun set-regiment-drill (regiment drill)

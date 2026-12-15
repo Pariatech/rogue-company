@@ -247,3 +247,20 @@ rodeleros, hallebardiers et espadonniers en réserve, chacun derrière des pique
           do (is (near (cdr (place-of b pike)) (cdr (place-of b reserve)) 0.01)
                  "~a derrière ~a" reserve pike)
              (is (< (front-of b reserve) (- (front-of b pike) 20))))))
+
+(test ranks-change-moves-nobody
+  "Changer les rangs d'un régiment d'un groupe en formation : il se reforme où il
+est, personne ne marche ; la marche suivante du groupe prend les nouvelles places."
+  (let ((b (formation-battle)))
+    (rogue-company::player-order b '(:formation (0 1 3 4) :tercio))
+    (run-ticks b 600)
+    (let ((orders (mapcar (lambda (k) (copy-list (rogue-company::regiment-orders
+                                                   (aref (rogue-company::battle-regiments b) k))))
+                          '(0 1 3 4)))
+          (ranks (rogue-company::formation-ranks
+                  (rogue-company::regiment-formation (first (regiments b))))))
+      (rogue-company::player-order b (list :ranks 0 (* 2 ranks)))
+      (is (equal orders (mapcar (lambda (k) (rogue-company::regiment-orders
+                                             (aref (rogue-company::battle-regiments b) k)))
+                                '(0 1 3 4)))
+          "aucun nouvel ordre de marche"))))

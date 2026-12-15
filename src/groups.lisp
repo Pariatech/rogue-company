@@ -318,6 +318,24 @@ dans chaque rangée. Sans piques ni tireurs : une ligne."
                                                              (cddr (assoc pike places))))))
                                   (t (row-places behind reserve-front)))))))))))))
 
+(defun relayout-group (group)
+  "Refait les places de GROUP dans sa formation (pas :FREE) après un changement
+de largeur ou de profondeur d'un régiment (ses rangs), dans l'ordre de leurs
+places actuelles, sans faire bouger personne : chacun les rejoindra à la
+prochaine marche du groupe."
+  (let ((kind (group-formation group)))
+    (unless (eq kind :free)
+      (let* ((positions (loop for r in (group-members group)
+                              for place in (group-places group)
+                              when (group-active-p r)
+                                collect (list r (car place) (cdr place))))
+             (layout (and positions (formation-layout kind positions))))
+        (when layout
+          (setf (group-places group)
+                (loop for r in (group-members group)
+                      for place in (group-places group)
+                      collect (or (cdr (assoc r layout)) place))))))))
+
 (defun set-group-formation (group kind soldiers)
   "Met GROUP dans la formation KIND : nouvelles places, et chaque régiment qui
 tient y va, le groupe gardant son centre et son front."
