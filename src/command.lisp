@@ -14,7 +14,9 @@
 ;;; l'ordre où ils sont de gauche à droite ; glisser choisit aussi le front.
 ;;; L : groupe les régiments choisis : une marche ou une halte donnée à l'un
 ;;; d'eux replace tout le groupe, positions relatives gardées (groups.lisp) ; L
-;;; sur un groupe le défait. T : halte sur place. E : exercice suivant (carré pour les piques, exercices
+;;; sur un groupe le défait. Ctrl (ou Cmd) + 1 à 9 : la sélection va sur ce
+;;; chiffre ; 1 à 9 la rappelle (Maj : l'ajoute), deux fois de suite centre la
+;;; caméra dessus. T : halte sur place. E : exercice suivant (carré pour les piques, exercices
 ;;; de tir pour les tireurs). P : posture suivante.
 ;;;
 ;;; Les fonctions d'ordre prennent la bataille et des coordonnées du monde, sans
@@ -51,6 +53,11 @@
    (left-press :initform nil :accessor command-left-press
                :documentation "(x . y) à l'écran où le bouton gauche a été enfoncé, ou NIL.")
    (right-press :initform nil :accessor command-right-press)
+   (hotkeys :initform (make-array 10 :initial-element nil) :reader command-hotkeys
+            :documentation "Chiffre -> indices des régiments qui y sont rangés (Ctrl + chiffre).")
+   (last-recall :initform nil :accessor command-last-recall
+                :documentation "(chiffre . temps réel) du dernier rappel : un second rappel
+du même chiffre peu après centre la caméra.")
    (panel :initform (make-hash-table) :reader command-panel
           :documentation "Indice -> (clé . texte) : lignes du panneau, refaites quand la clé change."))
   (:documentation "Sélection et saisie des ordres du joueur."))
@@ -312,10 +319,72 @@ où il prend effet (avant ce tick)."
 (defun ctrl-down-p ()
   (or (key-down-p :key-left-control) (key-down-p :key-right-control)))
 
+;;; Raccourcis de sélection : 1 à 9
+
+(defparameter *hotkey-keys*
+  #((:key-zero :key-kp-0) (:key-one :key-kp-1) (:key-two :key-kp-2) (:key-three :key-kp-3)
+    (:key-four :key-kp-4) (:key-five :key-kp-5) (:key-six :key-kp-6) (:key-seven :key-kp-7)
+    (:key-eight :key-kp-8) (:key-nine :key-kp-9))
+  "Touches de chaque chiffre : rangée du haut (même en AZERTY : la touche, pas le
+caractère) et pavé numérique.")
+
+(defparameter *hotkey-double-seconds* 0.4
+  "Deux rappels du même chiffre en moins de ce temps centrent la caméra.")
+
+(defun assign-hotkey (command digit)
+  "Range la sélection de COMMAND sur DIGIT (1 à 9) ; une sélection vide le vide.
+Un régiment n'est que sur un chiffre : il quitte les autres."
+  (let ((hotkeys (command-hotkeys command))
+        (selection (command-selection command)))
+    (dotimes (k (length hotkeys))
+      (setf (aref hotkeys k) (set-difference (aref hotkeys k) selection)))
+    (setf (aref hotkeys digit) (copy-list selection))))
+
+(defun recall-hotkey (command battle digit &optional add)
+  "Choisit les régiments rangés sur DIGIT encore commandables (ADD : les ajoute à
+la sélection). Renvoie la nouvelle sélection, ou NIL si DIGIT est vide."
+  (let* ((regiments (battle-regiments battle))
+         (stored (remove-if-not (lambda (k) (commandable-p (aref regiments k)))
+                                (aref (command-hotkeys command) digit))))
+    (when stored
+      (setf (command-selection command)
+            (if add (union (command-selection command) stored) (copy-list stored))))))
+
+(defun regiment-hotkey (command regiment)
+  "Chiffre où REGIMENT est rangé, ou NIL."
+  (position (regiment-index regiment) (command-hotkeys command) :test #'member))
+
+(defun center-camera-on (camera regiments soldiers)
+  (when regiments
+    (let ((sx 0f0) (sy 0f0))
+      (dolist (regiment regiments)
+        (multiple-value-bind (x y) (regiment-centroid regiment soldiers)
+          (incf sx x) (incf sy y)))
+      (setf (camera-x camera) (/ sx (length regiments))
+            (camera-y camera) (/ sy (length regiments))))))
+
+(defun update-hotkeys (command battle camera shift)
+  "Ctrl (ou Cmd) + chiffre : range la sélection ; chiffre : la rappelle, deux
+fois de suite : centre la caméra dessus."
+  (loop for digit from 1 to 9
+        when (some #'key-pressed-p (aref *hotkey-keys* digit))
+          do (if (or (ctrl-down-p) (key-down-p :key-left-super) (key-down-p :key-right-super))
+                 (assign-hotkey command digit)
+                 (let ((now (/ (get-internal-real-time) (float internal-time-units-per-second)))
+                       (last (command-last-recall command)))
+                   (when (recall-hotkey command battle digit shift)
+                     (if (and last (= (car last) digit)
+                              (< (- now (cdr last)) *hotkey-double-seconds*))
+                         (progn (center-camera-on camera (selected-regiments command battle)
+                                                  (battle-soldiers battle))
+                                (setf (command-last-recall command) nil))
+                         (setf (command-last-recall command) (cons digit now))))))))
+
 (defun update-command (command battle camera)
   "Lit la souris et les touches de commandement, une fois par image."
   (let ((shift (or (key-down-p :key-left-shift) (key-down-p :key-right-shift)))
         (move (if (ctrl-down-p) :line :move)))
+    (update-hotkeys command battle camera shift)
     ;; Bouton gauche : clic (choix) ou glisser (cadre).
     (when (raylib:is-mouse-button-pressed :mouse-button-left)
       (setf (command-left-press command) (cons (raylib:get-mouse-x) (raylib:get-mouse-y))))
@@ -554,11 +623,12 @@ régiments qui tiennent, dans le repère du groupe."
   (let* ((key (list (regiment-alive regiment) (round (regiment-morale regiment))
                     (round (* 10 (regiment-disorder regiment)))
                     (shown-orders regiment) (regiment-drill regiment) (regiment-stance regiment)
-                    (and (regiment-group regiment) t)))
+                    (and (regiment-group regiment) t) (regiment-hotkey command regiment)))
          (cached (gethash (regiment-index regiment) (command-panel command))))
     (if (and cached (equal (car cached) key))
         (cdr cached)
-        (let ((text (format nil "~a : ~d/~d, moral ~d~:[~*~;, désordre ~,1f~] - ~a - ~a - ~a~@[ - ~a~]"
+        (let ((text (format nil "~@[[~d] ~]~a : ~d/~d, moral ~d~:[~*~;, désordre ~,1f~] - ~a - ~a - ~a~@[ - ~a~]"
+                            (regiment-hotkey command regiment)
                             (regiment-name regiment) (regiment-alive regiment)
                             (regiment-capacity regiment) (round (regiment-morale regiment))
                             (plusp (regiment-disorder regiment)) (regiment-disorder regiment)

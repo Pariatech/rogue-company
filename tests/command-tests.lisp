@@ -139,3 +139,23 @@ temps de la frappe et la rend dans l'état d'avant."
       (is-false (rogue-company::battle-paused-p scene) "tenu : la bataille reprend")
       (press 0.1)
       (is-true (press 1.0) "tenu depuis la pause : reste en pause"))))
+
+(test hotkeys-store-and-recall-selections
+  "Ctrl + chiffre range la sélection, le chiffre la rappelle ; un régiment n'est
+que sur un chiffre, et un mort n'est plus rappelé."
+  (let* ((b (command-battle))
+         (command (make-instance 'rogue-company::player-command)))
+    (setf (rogue-company::command-selection command) '(0 1))
+    (rogue-company::assign-hotkey command 1)
+    (setf (rogue-company::command-selection command) '(1))
+    (rogue-company::assign-hotkey command 2)
+    (is (equal '(0) (aref (rogue-company::command-hotkeys command) 1)) "il quitte le 1")
+    (is (= 2 (rogue-company::regiment-hotkey command (second (regiments b)))))
+    (setf (rogue-company::command-selection command) nil)
+    (is (equal '(0) (rogue-company::recall-hotkey command b 1)))
+    (is (equal '(0 1) (sort (copy-list (rogue-company::recall-hotkey command b 2 t)) #'<))
+        "Maj : ajouté à la sélection")
+    (is (null (rogue-company::recall-hotkey command b 3)) "chiffre vide : sélection gardée")
+    (is (equal '(0 1) (sort (copy-list (rogue-company::command-selection command)) #'<)))
+    (setf (rogue-company::regiment-alive (first (regiments b))) 0)
+    (is (null (rogue-company::recall-hotkey command b 1)) "les morts ne reviennent pas")))
